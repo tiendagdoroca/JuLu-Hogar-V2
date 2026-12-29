@@ -1,0 +1,1012 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidSlug(slug) {
+      return slug is string && slug.size() <= 120 && slug.matches('^[a-z0-9]+(?:-[a-z0-9]+)*$');
+    }
+
+    function isValidHexColor(color) {
+      return color is string && color.size() == 7 && color.matches('^#[0-9a-fA-F]{6}$');
+    }
+
+    function isValidOptionalHttpsUrl(url) {
+      return url is string && url.size() <= 1000 && url.matches('^(https://.*)?$');
+    }
+
+    function isValidGoogleMapsUrl(url) {
+      return url is string
+        && url.size() <= 1000
+        && url.matches('^https://((www\\.)?google\\.com(\\.ar)?/maps([/?#].*)?|maps\\.google\\.com([/?#].*)?|maps\\.app\\.goo\\.gl/.+|goo\\.gl/maps/.+)$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerified()
+        && request.auth.token.email == 'lisandrogabrielklu2@gmail.com'
+        && (!('role' in request.auth.token) || request.auth.token.role == 'admin');
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    /* ==================== USERS ==================== */
+
+    function isValidUser(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid',
+          'email',
+          'displayName',
+          'photoURL',
+          'phone',
+          'role',
+          'active',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid == uid
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.displayName is string && data.displayName.size() <= 120
+        && (!('photoURL' in data) || isValidOptionalHttpsUrl(data.photoURL))
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
+        && (data.role == 'customer' || data.role == 'admin')
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    /* ==================== PRODUCTS ==================== */
+
+    function isValidSizeEntry(entry) {
+      return entry is map
+        && entry.keys().hasAll(['label', 'stock'])
+        && entry.keys().hasOnly(['label', 'stock'])
+        && entry.label is string
+        && entry.label.size() > 0
+        && entry.label.size() <= 24
+        && entry.stock is number
+        && entry.stock >= 0
+        && entry.stock <= 100000;
+    }
+
+    function isValidImageEntry(entry) {
+      return entry is map
+        && entry.keys().hasAll(['secureUrl', 'publicId'])
+        && entry.keys().hasOnly(['secureUrl', 'publicId'])
+        && entry.secureUrl is string
+        && entry.secureUrl.size() > 0
+        && entry.secureUrl.size() <= 1000
+        && entry.secureUrl.matches('^https://.*')
+        && entry.publicId is string
+        && entry.publicId.size() <= 300;
+    }
+
+    function isValidColorVariantEntry(entry) {
+      return entry is map
+        && entry.keys().hasAll(['color', 'stock', 'images'])
+        && entry.keys().hasOnly(['color', 'stock', 'images', 'hex'])
+        && entry.color is string
+        && entry.color.size() > 0
+        && entry.color.size() <= 24
+        && (!('hex' in entry) || isValidHexColor(entry.hex))
+        && entry.stock is number
+        && entry.stock >= 0
+        && entry.stock <= 100000
+        && entry.images is list
+        && entry.images.size() <= 12
+        && (
+          entry.images.size() == 0
+          || (isValidImageEntry(entry.images[0]) && isValidImageEntry(entry.images[entry.images.size() - 1]))
+        );
+    }
+
+    function isValidSpecEntry(entry) {
+      return entry is map
+        && entry.keys().hasAll(['label', 'value'])
+        && entry.keys().hasOnly(['label', 'value'])
+        && entry.label is string
+        && entry.label.size() > 0
+        && entry.label.size() <= 60
+        && entry.value is string
+        && entry.value.size() > 0
+        && entry.value.size() <= 160;
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll([
+          'name',
+          'slug',
+          'description',
+          'price',
+          'currency',
+          'categoryId',
+          'sizes',
+          'images',
+          'themeColor',
+          'colorMode',
+          'badge',
+          'featured',
+          'active'
+        ])
+        && data.keys().hasOnly([
+          'name',
+          'slug',
+          'brand',
+          'model',
+          'description',
+          'price',
+          'discountEnabled',
+          'discountPercent',
+          'currency',
+          'categoryId',
+          'sizes',
+          'colors',
+          'colorVariants',
+          'specs',
+          'images',
+          'themeColor',
+          'colorMode',
+          'badge',
+          'featured',
+          'active',
+          'unavailable',
+          'availableStock',
+          'createdAt'
+        ])
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 120
+        && isValidSlug(data.slug)
+        && (!('brand' in data) || (data.brand is string && data.brand.size() <= 80))
+        && (!('model' in data) || (data.model is string && data.model.size() <= 80))
+        && data.description is string && data.description.size() <= 2000
+        && data.price is number && data.price >= 0 && data.price <= 100000000
+        && (!('discountEnabled' in data) || data.discountEnabled is bool)
+        && (
+          !('discountPercent' in data)
+          || (data.discountPercent is number && data.discountPercent >= 0 && data.discountPercent <= 90)
+        )
+        && (
+          !('discountEnabled' in data)
+          || data.discountEnabled == false
+          || (
+            'discountPercent' in data
+            && data.discountPercent is number
+            && data.discountPercent >= 1
+            && data.discountPercent <= 90
+          )
+        )
+        && data.currency == 'ARS'
+        && isValidId(data.categoryId)
+        && data.sizes is list && data.sizes.size() <= 30
+        && (!('colors' in data) || (data.colors is list && data.colors.size() <= 50))
+        && (!('colorVariants' in data) || (data.colorVariants is list && data.colorVariants.size() <= 20))
+        && (!('specs' in data) || (data.specs is list && data.specs.size() <= 20))
+        && data.images is list && data.images.size() <= 12
+        && isValidHexColor(data.themeColor)
+        && (data.colorMode == 'auto' || data.colorMode == 'manual')
+        && data.badge is string && data.badge.size() <= 40
+        && data.featured is bool
+        && data.active is bool
+        && (!('unavailable' in data) || data.unavailable is bool)
+        && (!('availableStock' in data) || (data.availableStock is number && data.availableStock >= 0 && data.availableStock <= 1000000))
+        && (!('createdAt' in data) || data.createdAt is timestamp);
+    }
+
+    /* ==================== CATEGORIES ==================== */
+
+    function hasParentCategory(data) {
+      return 'parentId' in data && data.parentId != null;
+    }
+
+    function isValidParentCategory(parentId) {
+      return exists(/databases/$(database)/documents/categories/$(parentId))
+        && (
+          !('parentId' in get(/databases/$(database)/documents/categories/$(parentId)).data)
+          || get(/databases/$(database)/documents/categories/$(parentId)).data.parentId == null
+        );
+    }
+
+    function isValidCategory(data) {
+      return data.keys().hasAll(['name', 'slug', 'order', 'active'])
+        && data.keys().hasOnly(['name', 'slug', 'order', 'active', 'parentId'])
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 80
+        && data.slug is string && data.slug.size() > 0 && data.slug.size() <= 80 && data.slug.matches('^[a-z0-9]+(?:-[a-z0-9]+)*$')
+        && data.order is number && data.order >= 0 && data.order <= 10000
+        && data.active is bool
+        && (!('parentId' in data) || data.parentId == null || isValidId(data.parentId));
+    }
+
+    /* ==================== SHIPPING ZONES ==================== */
+
+    function isValidShippingZone(data) {
+      return data.keys().hasAll(['name', 'cost', 'active'])
+        && data.keys().hasOnly(['name', 'cost', 'active'])
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 80
+        && data.cost is int && data.cost >= 0 && data.cost <= 10000000
+        && data.active is bool;
+    }
+
+    /* ==================== ORDERS ==================== */
+
+    function isValidOrderStatus(status) {
+      return status in ['pending', 'confirmed', 'preparing', 'shipped', 'delivered', 'cancelled'];
+    }
+
+    function isValidOrderInventoryState(state) {
+      return state in ['none', 'reserved', 'delivered', 'released'];
+    }
+
+    function isValidAdminOrderTransition(fromStatus, toStatus) {
+      return (fromStatus == 'pending' && toStatus in ['confirmed', 'cancelled'])
+        || (fromStatus == 'confirmed' && toStatus in ['shipped', 'cancelled'])
+        || (fromStatus == 'preparing' && toStatus in ['shipped', 'cancelled'])
+        || (fromStatus == 'shipped' && toStatus in ['delivered', 'cancelled']);
+    }
+
+    function isValidShippingMethod(method) {
+      return method in [
+        'correoDomicilio',
+        'correoSucursal',
+        'andreaniDomicilio',
+        'andreaniSucursal',
+        'envioZona',
+        'retiroVendedor',
+        'coordinar'
+      ];
+    }
+
+    // Canonical Pricing & Discount Model (Single Source of Truth):
+    // - item.unitPrice is already the net unit price after applying item.discountPercent (product/promo).
+    // - item.discountPercent (0..90) is stored as informational metadata and never applied twice.
+    // - item.lineTotal == item.unitPrice * item.qty; order.discountAmount is strictly the order-level coupon discount.
+    function isValidOrderItem(item) {
+      return item is map
+        && item.keys().size() == 9
+        && isValidId(item.productId)
+        && item.slug is string && item.slug.size() <= 120
+        && item.name is string && item.name.size() > 0 && item.name.size() <= 120
+        && item['size'] is string && item['size'].size() > 0 && item['size'].size() <= 24
+        && item.qty is number && item.qty >= 1 && item.qty <= 100
+        && item.unitPrice is number && item.unitPrice >= 0 && item.unitPrice <= 100000000
+        && item.discountPercent is number && item.discountPercent >= 0 && item.discountPercent <= 90
+        && item.lineTotal is number && item.lineTotal == item.unitPrice * item.qty
+        && isValidOptionalHttpsUrl(item.imageUrl);
+    }
+
+    function isValidOrderShippingMap(s) {
+      return s is map
+        && s.keys().hasOnly([
+          'postalCode',
+          'fullName',
+          'dni',
+          'phone',
+          'province',
+          'city',
+          'address',
+          'branch',
+          'firstName',
+          'lastName',
+          'street',
+          'streetNumber',
+          'floorApt',
+          'neighborhood',
+          'references',
+          'shippingZoneId',
+          'shippingZoneName',
+          'mapsUrl',
+          'pickupAddress'
+        ])
+        && (!('postalCode' in s) || (s.postalCode is string && s.postalCode.size() <= 16))
+        && (!('fullName' in s) || (s.fullName is string && s.fullName.size() <= 120))
+        && (!('dni' in s) || (s.dni is string && s.dni.size() <= 24))
+        && (!('phone' in s) || (s.phone is string && s.phone.size() <= 40))
+        && (!('province' in s) || (s.province is string && s.province.size() <= 80))
+        && (!('city' in s) || (s.city is string && s.city.size() <= 80))
+        && (!('address' in s) || (s.address is string && s.address.size() <= 200))
+        && (!('branch' in s) || (s.branch is string && s.branch.size() <= 200))
+        && (!('firstName' in s) || (s.firstName is string && s.firstName.size() <= 120))
+        && (!('lastName' in s) || (s.lastName is string && s.lastName.size() <= 120))
+        && (!('street' in s) || (s.street is string && s.street.size() <= 120))
+        && (!('streetNumber' in s) || (s.streetNumber is string && s.streetNumber.size() <= 120))
+        && (!('floorApt' in s) || (s.floorApt is string && s.floorApt.size() <= 120))
+        && (!('neighborhood' in s) || (s.neighborhood is string && s.neighborhood.size() <= 120))
+        && (!('references' in s) || (s.references is string && s.references.size() <= 200))
+        && (!('shippingZoneId' in s) || (s.shippingZoneId is string && s.shippingZoneId.size() <= 120))
+        && (!('shippingZoneName' in s) || (s.shippingZoneName is string && s.shippingZoneName.size() <= 120))
+        && (!('mapsUrl' in s) || (s.mapsUrl is string && s.mapsUrl.size() <= 1000 && (s.mapsUrl.size() == 0 || isValidGoogleMapsUrl(s.mapsUrl))))
+        && (!('pickupAddress' in s) || (s.pickupAddress is string && s.pickupAddress.size() <= 200));
+    }
+
+    function isCarrierEnabledForOrder(method) {
+      let settingsPath = /databases/$(database)/documents/settings/store;
+      return (
+        method in ['correoDomicilio', 'correoSucursal']
+        && (
+          !exists(settingsPath)
+          || !('correoEnabled' in get(settingsPath).data)
+          || get(settingsPath).data.correoEnabled != false
+        )
+      ) || (
+        method in ['andreaniDomicilio', 'andreaniSucursal']
+        && (
+          !exists(settingsPath)
+          || !('andreaniEnabled' in get(settingsPath).data)
+          || get(settingsPath).data.andreaniEnabled != false
+        )
+      );
+    }
+
+    function isValidZoneOrderCreate(data) {
+      let s = data.shipping;
+      return data.shippingMethod == 'envioZona'
+        && data.isQuote == false
+        && 'shippingZoneId' in s
+        && isValidId(s.shippingZoneId)
+        && 'city' in s
+        && 'shippingZoneName' in s
+        && exists(/databases/$(database)/documents/shippingZones/$(s.shippingZoneId))
+        && get(/databases/$(database)/documents/shippingZones/$(s.shippingZoneId)).data.active == true
+        && data.shippingCost == get(/databases/$(database)/documents/shippingZones/$(s.shippingZoneId)).data.cost
+        && s.city == get(/databases/$(database)/documents/shippingZones/$(s.shippingZoneId)).data.name
+        && s.shippingZoneName == get(/databases/$(database)/documents/shippingZones/$(s.shippingZoneId)).data.name;
+    }
+
+    function isValidPickupOrderCreate(data) {
+      let settingsPath = /databases/$(database)/documents/settings/store;
+      let s = data.shipping;
+      return data.shippingMethod == 'retiroVendedor'
+        && data.shippingCost == 0
+        && data.isQuote == false
+        && exists(settingsPath)
+        && 'sellerPickup' in get(settingsPath).data
+        && get(settingsPath).data.sellerPickup is map
+        && 'enabled' in get(settingsPath).data.sellerPickup
+        && get(settingsPath).data.sellerPickup.enabled == true
+        && 'address' in get(settingsPath).data.sellerPickup
+        && get(settingsPath).data.sellerPickup.address is string
+        && get(settingsPath).data.sellerPickup.address.size() > 0
+        && 'mapsUrl' in get(settingsPath).data.sellerPickup
+        && get(settingsPath).data.sellerPickup.mapsUrl is string
+        && get(settingsPath).data.sellerPickup.mapsUrl.size() > 0
+        && 'pickupAddress' in s
+        && s.pickupAddress == get(settingsPath).data.sellerPickup.address
+        && 'mapsUrl' in s
+        && s.mapsUrl == get(settingsPath).data.sellerPickup.mapsUrl;
+    }
+
+    function isValidNewOrderDelivery(data) {
+      return data.shippingMethod != 'coordinar'
+        && 'province' in data.shipping
+        && data.shipping.province == 'Misiones'
+        && (
+          isCarrierEnabledForOrder(data.shippingMethod)
+          || isValidZoneOrderCreate(data)
+          || isValidPickupOrderCreate(data)
+        );
+    }
+
+    function isValidOrder(data) {
+      let items = data.items;
+      let itemCount = items.size();
+      return data.keys().hasOnly([
+          'userId',
+          'customerEmail',
+          'customerName',
+          'customerPhone',
+          'status',
+          'inventoryState',
+          'items',
+          'subtotal',
+          'discountAmount',
+          'couponCode',
+          'shippingMethod',
+          'shippingCost',
+          'isQuote',
+          'shipping',
+          'total',
+          'currency',
+          'customerNotes',
+          'adminNotes',
+          'statusMessage',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.userId)
+        && data.customerEmail is string && data.customerEmail.size() >= 3 && data.customerEmail.size() <= 200
+        && data.customerName is string && data.customerName.size() > 0 && data.customerName.size() <= 120
+        && data.customerPhone is string && data.customerPhone.size() <= 40
+        && isValidOrderStatus(data.status)
+        && (!('inventoryState' in data) || isValidOrderInventoryState(data.inventoryState))
+        && items is list && itemCount >= 1 && itemCount <= 50
+        && isValidOrderItem(items[0])
+        && (itemCount == 1 || isValidOrderItem(items[itemCount - 1]))
+        && data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 100000000
+        && data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= data.subtotal
+        && data.couponCode is string && data.couponCode.size() <= 20
+        && (data.couponCode.size() > 0 || data.discountAmount == 0)
+        && isValidShippingMethod(data.shippingMethod)
+        && data.shippingCost is number && data.shippingCost >= 0 && data.shippingCost <= 10000000
+        && data.isQuote is bool
+        && isValidOrderShippingMap(data.shipping)
+        && data.total is number
+        && data.total >= 0
+        && data.total == data.subtotal - data.discountAmount + data.shippingCost
+        && data.currency == 'ARS'
+        && data.customerNotes is string && data.customerNotes.size() <= 500
+        && data.adminNotes is string && data.adminNotes.size() <= 1000
+        && (!('statusMessage' in data) || (data.statusMessage is string && data.statusMessage.size() <= 300))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    /* ==================== CARTS ==================== */
+
+    function isValidCartItem(item) {
+      return item is map
+        && item.keys().hasAll(['key', 'productId', 'slug', 'name', 'size', 'price', 'themeColor', 'qty'])
+        && item.keys().hasOnly([
+          'key',
+          'productId',
+          'slug',
+          'name',
+          'size',
+          'price',
+          'originalPrice',
+          'discountPercent',
+          'imageUrl',
+          'themeColor',
+          'qty',
+          'maxStock',
+          'unavailable'
+        ])
+        && item.key is string && item.key.size() > 0 && item.key.size() <= 160
+        && isValidId(item.productId)
+        && item.slug is string && item.slug.size() <= 120
+        && item.name is string && item.name.size() > 0 && item.name.size() <= 120
+        && item.size is string && item.size.size() > 0 && item.size.size() <= 24
+        && item.price is number && item.price >= 0 && item.price <= 100000000
+        && (!('originalPrice' in item) || (item.originalPrice is number && item.originalPrice >= 0 && item.originalPrice <= 100000000))
+        && (!('discountPercent' in item) || (item.discountPercent is number && item.discountPercent >= 0 && item.discountPercent <= 90))
+        && (!('imageUrl' in item) || isValidOptionalHttpsUrl(item.imageUrl))
+        && isValidHexColor(item.themeColor)
+        && item.qty is number && item.qty >= 1 && item.qty <= 100
+        && (!('maxStock' in item) || item.maxStock == null || (item.maxStock is number && item.maxStock >= 0 && item.maxStock <= 100000))
+        && (!('unavailable' in item) || item.unavailable is bool);
+    }
+
+    function isValidCart(data, uid) {
+      return data.keys().hasAll(['userId', 'items', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'items', 'updatedAt'])
+        && data.userId == uid
+        && data.items is list && data.items.size() <= 50
+        && (
+          data.items.size() == 0
+          || (isValidCartItem(data.items[0]) && isValidCartItem(data.items[data.items.size() - 1]))
+        )
+        && data.updatedAt is timestamp;
+    }
+
+    /* ==================== INVENTORY ==================== */
+
+    function isValidInventoryColorVariant(entry) {
+      return entry is map
+        && entry.keys().hasAll(['color', 'stock', 'reserved'])
+        && entry.keys().hasOnly(['color', 'stock', 'reserved'])
+        && entry.color is string
+        && entry.color.size() > 0
+        && entry.color.size() <= 24
+        && entry.stock is number
+        && entry.stock >= 0
+        && entry.stock <= 1000000
+        && entry.reserved is number
+        && entry.reserved >= 0
+        && entry.reserved <= entry.stock;
+    }
+
+    function isValidInventoryItem(data, productId) {
+      return data.keys().hasAll(['productId', 'productName', 'sku', 'stock', 'reserved', 'lowStockThreshold', 'notes', 'updatedAt'])
+        && data.keys().hasOnly(['productId', 'productName', 'sku', 'stock', 'reserved', 'lowStockThreshold', 'notes', 'colorVariants', 'updatedAt'])
+        && data.productId == productId
+        && isValidId(data.productId)
+        && data.productName is string && data.productName.size() > 0 && data.productName.size() <= 120
+        && data.sku is string && data.sku.size() <= 64
+        && data.stock is number && data.stock >= 0 && data.stock <= 1000000
+        && data.reserved is number && data.reserved >= 0 && data.reserved <= data.stock
+        && data.lowStockThreshold is number && data.lowStockThreshold >= 0 && data.lowStockThreshold <= 100000
+        && data.notes is string && data.notes.size() <= 400
+        && (
+          !('colorVariants' in data)
+          || (
+            data.colorVariants is list
+            && data.colorVariants.size() <= 20
+            && (
+              data.colorVariants.size() == 0
+              || (
+                isValidInventoryColorVariant(data.colorVariants[0])
+                && isValidInventoryColorVariant(data.colorVariants[data.colorVariants.size() - 1])
+              )
+            )
+          )
+        )
+        && data.updatedAt is timestamp;
+    }
+
+    /* ==================== PROMOS & COUPONS ==================== */
+
+    function isValidPromo(data) {
+      return data.keys().hasAll([
+          'name',
+          'description',
+          'productIds',
+          'discountPercent',
+          'startsAt',
+          'endsAt',
+          'active'
+        ])
+        && data.keys().hasOnly([
+          'name',
+          'description',
+          'productIds',
+          'discountPercent',
+          'startsAt',
+          'endsAt',
+          'active'
+        ])
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 80
+        && data.description is string && data.description.size() <= 400
+        && data.productIds is list && data.productIds.size() <= 100
+        && (
+          data.productIds.size() == 0
+          || (
+            isValidId(data.productIds[0])
+            && isValidId(data.productIds[data.productIds.size() - 1])
+          )
+        )
+        && data.discountPercent is number && data.discountPercent >= 1 && data.discountPercent <= 90
+        && data.startsAt is timestamp
+        && data.endsAt is timestamp
+        && data.endsAt >= data.startsAt
+        && data.active is bool;
+    }
+
+    function isValidCouponCode(code) {
+      return code is string && code.size() >= 3 && code.size() <= 20 && code.matches('^[A-Z0-9]+$');
+    }
+
+    function isValidCoupon(data, code) {
+      return data.keys().hasAll([
+          'code',
+          'title',
+          'type',
+          'value',
+          'minSubtotal',
+          'maxDiscount',
+          'startsAt',
+          'endsAt',
+          'active',
+          'visible',
+          'excludeDiscounted'
+        ])
+        && data.keys().hasOnly([
+          'code',
+          'title',
+          'type',
+          'value',
+          'minSubtotal',
+          'maxDiscount',
+          'startsAt',
+          'endsAt',
+          'active',
+          'visible',
+          'excludeDiscounted'
+        ])
+        && isValidCouponCode(data.code)
+        && data.code == code
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 80
+        && (data.type == 'percent' || data.type == 'fixed')
+        && data.value is number
+        && (
+          (data.type == 'percent' && data.value >= 1 && data.value <= 90)
+          || (data.type == 'fixed' && data.value > 0 && data.value <= 100000000)
+        )
+        && data.minSubtotal is number && data.minSubtotal >= 0 && data.minSubtotal <= 100000000
+        && data.maxDiscount is number && data.maxDiscount >= 0 && data.maxDiscount <= 100000000
+        && data.startsAt is timestamp
+        && data.endsAt is timestamp
+        && data.endsAt >= data.startsAt
+        && data.active is bool
+        && data.visible is bool
+        && data.excludeDiscounted is bool;
+    }
+
+    /* ==================== SETTINGS ==================== */
+
+    function isValidSellerPickup(p) {
+      return p is map
+        && p.keys().hasAll(['enabled', 'address', 'mapsUrl'])
+        && p.keys().hasOnly(['enabled', 'address', 'mapsUrl'])
+        && p.enabled is bool
+        && p.address is string && p.address.size() <= 200
+        && p.mapsUrl is string && p.mapsUrl.size() <= 1000
+        && (p.mapsUrl.size() == 0 || isValidGoogleMapsUrl(p.mapsUrl))
+        && (
+          p.enabled == false
+          || (p.address.size() > 0 && p.mapsUrl.size() > 0)
+        );
+    }
+
+    function isValidStoreSettings(data) {
+      return data.keys().hasAll(['whatsappNumber', 'defaultThemeColor'])
+        && data.keys().hasOnly([
+          'whatsappNumber',
+          'defaultThemeColor',
+          'priceColor',
+          'offerPriceColor',
+          'heroPriceColor',
+          'heroAccentColor',
+          'introImageUrl',
+          'introSpinFrames',
+          'instagramUrl',
+          'facebookUrl',
+          'tiktokUrl',
+          'termsText',
+          'orderOpensAt',
+          'orderClosesAt',
+          'estimatedArrivalAt',
+          'correoEnabled',
+          'andreaniEnabled',
+          'shippingRates',
+          'shippingZones',
+          'sellerPickup'
+        ])
+        && data.whatsappNumber is string && data.whatsappNumber.size() <= 30 && data.whatsappNumber.matches('^[0-9+\\-\\s()]*$')
+        && isValidHexColor(data.defaultThemeColor)
+        && (!('priceColor' in data) || isValidHexColor(data.priceColor))
+        && (!('offerPriceColor' in data) || isValidHexColor(data.offerPriceColor))
+        && (!('heroPriceColor' in data) || isValidHexColor(data.heroPriceColor))
+        && (!('heroAccentColor' in data) || isValidHexColor(data.heroAccentColor))
+        && (!('introImageUrl' in data) || isValidOptionalHttpsUrl(data.introImageUrl))
+        && (
+          !('introSpinFrames' in data)
+          || (
+            data.introSpinFrames is list
+            && data.introSpinFrames.size() <= 36
+            && (
+              data.introSpinFrames.size() == 0
+              || (
+                isValidImageEntry(data.introSpinFrames[0])
+                && isValidImageEntry(data.introSpinFrames[data.introSpinFrames.size() - 1])
+              )
+            )
+          )
+        )
+        && (!('instagramUrl' in data) || isValidOptionalHttpsUrl(data.instagramUrl))
+        && (!('facebookUrl' in data) || isValidOptionalHttpsUrl(data.facebookUrl))
+        && (!('tiktokUrl' in data) || isValidOptionalHttpsUrl(data.tiktokUrl))
+        && (!('termsText' in data) || (data.termsText is string && data.termsText.size() <= 5000))
+        && (!('orderOpensAt' in data) || data.orderOpensAt == null || data.orderOpensAt is timestamp)
+        && (!('orderClosesAt' in data) || data.orderClosesAt == null || data.orderClosesAt is timestamp)
+        && (!('estimatedArrivalAt' in data) || data.estimatedArrivalAt == null || data.estimatedArrivalAt is timestamp)
+        && (
+          !('orderOpensAt' in data) || data.orderOpensAt == null
+          || !('orderClosesAt' in data) || data.orderClosesAt == null
+          || data.orderClosesAt >= data.orderOpensAt
+        )
+        && (!('correoEnabled' in data) || data.correoEnabled is bool)
+        && (!('andreaniEnabled' in data) || data.andreaniEnabled is bool)
+        && (!('shippingRates' in data) || data.shippingRates is map)
+        && (!('shippingZones' in data) || data.shippingZones is list)
+        && (!('sellerPickup' in data) || isValidSellerPickup(data.sellerPickup));
+    }
+
+    /* ==================== MATCH RULES ==================== */
+
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (isAdmin() || isOwner(uid));
+      allow list: if isAdmin();
+      allow create: if isValidId(uid)
+        && isOwner(uid)
+        && isValidUser(incoming(), uid)
+        && incoming().email == request.auth.token.email
+        && incoming().active == true
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().role == 'admin')
+          || (!isAdmin() && incoming().role == 'customer')
+        );
+      allow update: if isValidId(uid)
+        && isValidUser(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().role == existing().role
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isOwner(uid)
+            && incoming().active == existing().active
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'phone', 'updatedAt'])
+          )
+          || (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'phone', 'active', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(uid) && uid != request.auth.uid;
+    }
+
+    match /products/{productId} {
+      allow get: if isValidId(productId) && (isAdmin() || resource.data.active == true);
+      allow list: if isAdmin() || resource.data.active == true;
+      allow create: if isAdmin()
+        && isValidId(productId)
+        && isValidProduct(incoming())
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/categories/$(incoming().categoryId));
+      allow update: if isAdmin()
+        && isValidId(productId)
+        && isValidProduct(incoming())
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'slug',
+          'brand',
+          'model',
+          'description',
+          'price',
+          'discountEnabled',
+          'discountPercent',
+          'currency',
+          'categoryId',
+          'sizes',
+          'colors',
+          'colorVariants',
+          'specs',
+          'images',
+          'themeColor',
+          'colorMode',
+          'badge',
+          'featured',
+          'active',
+          'unavailable',
+          'availableStock'
+        ])
+        && exists(/databases/$(database)/documents/categories/$(incoming().categoryId));
+      allow delete: if isAdmin() && isValidId(productId);
+    }
+
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId) && (isAdmin() || resource.data.active == true);
+      allow list: if isAdmin() || resource.data.active == true;
+      allow create: if isAdmin()
+        && isValidId(categoryId)
+        && isValidCategory(incoming())
+        && (
+          !hasParentCategory(incoming())
+          || (incoming().parentId != categoryId && isValidParentCategory(incoming().parentId))
+        );
+      allow update: if isAdmin()
+        && isValidId(categoryId)
+        && isValidCategory(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'slug', 'order', 'active', 'parentId'])
+        && (
+          !hasParentCategory(incoming())
+          || (incoming().parentId != categoryId && isValidParentCategory(incoming().parentId))
+        );
+      allow delete: if isAdmin() && isValidId(categoryId);
+    }
+
+    match /shippingZones/{zoneId} {
+      allow get: if isValidId(zoneId) && (isAdmin() || resource.data.active == true);
+      allow list: if isAdmin() || resource.data.active == true;
+      allow create: if isAdmin()
+        && isValidId(zoneId)
+        && isValidShippingZone(incoming());
+      allow update: if isAdmin()
+        && isValidId(zoneId)
+        && isValidShippingZone(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'cost', 'active']);
+      allow delete: if isAdmin() && isValidId(zoneId);
+    }
+
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && (isAdmin() || (isVerified() && resource.data.userId == request.auth.uid));
+      allow list: if isAdmin() || (isVerified() && resource.data.userId == request.auth.uid);
+      allow create: if isVerified()
+        && isValidId(orderId)
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.customerEmail == request.auth.token.email
+        && request.resource.data.status == 'pending'
+        && (!('inventoryState' in request.resource.data) || request.resource.data.inventoryState == 'none')
+        && request.resource.data.adminNotes == ''
+        && !('statusMessage' in request.resource.data)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && isValidOrder(request.resource.data)
+        && isValidNewOrderDelivery(request.resource.data);
+      allow update: if isValidId(orderId)
+        && request.resource.data.userId == resource.data.userId
+        && request.resource.data.customerEmail == resource.data.customerEmail
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time
+        && (
+          (
+            isVerified()
+            && resource.data.userId == request.auth.uid
+            && resource.data.status == 'pending'
+            && request.resource.data.status == 'cancelled'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+          || (
+            isAdmin()
+            && (
+              (
+                request.resource.data.status == resource.data.status
+                && request.resource.data.adminNotes is string
+                && request.resource.data.adminNotes.size() <= 1000
+                && (!('statusMessage' in request.resource.data) || (request.resource.data.statusMessage is string && request.resource.data.statusMessage.size() <= 300))
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['adminNotes', 'statusMessage', 'updatedAt'])
+              )
+              || (
+                isValidAdminOrderTransition(resource.data.status, request.resource.data.status)
+                && (!('inventoryState' in request.resource.data) || isValidOrderInventoryState(request.resource.data.inventoryState))
+                && (!('adminNotes' in request.resource.data) || (request.resource.data.adminNotes is string && request.resource.data.adminNotes.size() <= 1000))
+                && (!('statusMessage' in request.resource.data) || (request.resource.data.statusMessage is string && request.resource.data.statusMessage.size() <= 300))
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'inventoryState', 'adminNotes', 'statusMessage', 'updatedAt'])
+              )
+            )
+          )
+        );
+      allow delete: if false;
+    }
+
+    match /carts/{uid} {
+      allow get: if isValidId(uid) && isOwner(uid);
+      allow list: if false;
+      allow create: if isValidId(uid)
+        && isOwner(uid)
+        && isValidCart(incoming(), uid)
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(uid)
+        && isOwner(uid)
+        && isValidCart(incoming(), uid)
+        && incoming().userId == existing().userId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['items', 'updatedAt']);
+      allow delete: if isValidId(uid) && isOwner(uid);
+    }
+
+    match /inventory/{productId} {
+      allow get: if isAdmin() && isValidId(productId);
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(productId)
+        && isValidInventoryItem(incoming(), productId)
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(productId)
+        && isValidInventoryItem(incoming(), productId)
+        && incoming().productId == existing().productId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'productName',
+          'sku',
+          'stock',
+          'reserved',
+          'lowStockThreshold',
+          'notes',
+          'colorVariants',
+          'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(productId);
+    }
+
+    match /promos/{promoId} {
+      allow get: if isValidId(promoId) && (isAdmin() || resource.data.active == true);
+      allow list: if isAdmin() || resource.data.active == true;
+      allow create: if isAdmin()
+        && isValidId(promoId)
+        && isValidPromo(incoming());
+      allow update: if isAdmin()
+        && isValidId(promoId)
+        && isValidPromo(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'description',
+          'productIds',
+          'discountPercent',
+          'startsAt',
+          'endsAt',
+          'active'
+        ]);
+      allow delete: if isAdmin() && isValidId(promoId);
+    }
+
+    match /coupons/{code} {
+      allow get: if isValidCouponCode(code) && (isAdmin() || resource.data.active == true);
+      allow list: if isAdmin() || (resource.data.active == true && resource.data.visible == true);
+      allow create: if isAdmin()
+        && isValidCouponCode(code)
+        && isValidCoupon(incoming(), code);
+      allow update: if isAdmin()
+        && isValidCouponCode(code)
+        && isValidCoupon(incoming(), code)
+        && incoming().code == existing().code
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title',
+          'type',
+          'value',
+          'minSubtotal',
+          'maxDiscount',
+          'startsAt',
+          'endsAt',
+          'active',
+          'visible',
+          'excludeDiscounted'
+        ]);
+      allow delete: if isAdmin() && isValidCouponCode(code);
+    }
+
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && settingId == 'store';
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(settingId)
+        && settingId == 'store'
+        && isValidStoreSettings(incoming());
+      allow update: if isAdmin()
+        && isValidId(settingId)
+        && settingId == 'store'
+        && isValidStoreSettings(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'whatsappNumber',
+          'defaultThemeColor',
+          'priceColor',
+          'offerPriceColor',
+          'heroPriceColor',
+          'heroAccentColor',
+          'introImageUrl',
+          'introSpinFrames',
+          'instagramUrl',
+          'facebookUrl',
+          'tiktokUrl',
+          'termsText',
+          'orderOpensAt',
+          'orderClosesAt',
+          'estimatedArrivalAt',
+          'correoEnabled',
+          'andreaniEnabled',
+          'shippingRates',
+          'shippingZones',
+          'sellerPickup'
+        ]);
+      allow delete: if false;
+    }
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "name": "julu-hogar",
+  "main": "worker.ts",
+  "compatibility_date": "2026-01-01",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "vars": {
+    "FIREBASE_PROJECT_ID": "gen-lang-client-0120734882",
+    "FIRESTORE_DATABASE_ID": "ai-studio-julu-379034cc-6558-408f-82a1-b2550242053c",
+    "CLOUDINARY_CLOUD_NAME": "dm6vbfbnf",
+    "CLOUDINARY_UPLOAD_PRESET": "images_JuLuprincipal",
+    "CLOUDINARY_ASSET_FOLDER": "images_JuLuCargamarta"
+  }
+}

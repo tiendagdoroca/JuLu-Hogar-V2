@@ -1,0 +1,300 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Perfil de usuario registrado en JU LU HOGAR con rol gestionado estrictamente.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID de Firebase Authentication (inmutable)."
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 200,
+          "description": "Correo electrónico verificado del usuario."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Nombre para mostrar."
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "URL https opcional de foto de perfil."
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Teléfono opcional de contacto."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "customer"],
+          "description": "Rol del usuario (solo 'admin' para lisandrogabrielklu2@gmail.com)."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Indica si la cuenta está habilitada."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de creación asignado por servidor."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de última actualización."
+        }
+      },
+      "required": ["uid", "email", "displayName", "role", "active", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Producto del catálogo de JU LU HOGAR.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 120, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+        "brand": { "type": "string", "maxLength": 80 },
+        "model": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "price": { "type": "number" },
+        "discountEnabled": { "type": "boolean" },
+        "discountPercent": { "type": "number" },
+        "currency": { "type": "string", "enum": ["ARS"] },
+        "categoryId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sizes": { "type": "array" },
+        "colors": { "type": "array" },
+        "colorVariants": { "type": "array" },
+        "specs": { "type": "array" },
+        "images": { "type": "array" },
+        "themeColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$", "maxLength": 7 },
+        "colorMode": { "type": "string", "enum": ["auto", "manual"] },
+        "badge": { "type": "string", "maxLength": 40 },
+        "featured": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "unavailable": { "type": "boolean" },
+        "availableStock": { "type": "number", "description": "Disponibilidad pública calculada (stock - reserved). La colección inventory sigue siendo privada." },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "name", "slug", "description", "price", "currency", "categoryId",
+        "sizes", "images", "themeColor", "colorMode", "badge",
+        "featured", "active", "createdAt"
+      ]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Categoría de productos del catálogo (con subcategorías de un solo nivel).",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+        "order": { "type": "number" },
+        "active": { "type": "boolean" },
+        "parentId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" }
+      },
+      "required": ["name", "slug", "order", "active"]
+    },
+    "ShippingZone": {
+      "title": "ShippingZone",
+      "description": "Zona de envío a domicilio dentro de la provincia de Misiones con costo fijo en ARS.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "cost": { "type": "number" },
+        "active": { "type": "boolean" }
+      },
+      "required": ["name", "cost", "active"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Pedido registrado por un cliente autenticado.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customerEmail": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "customerPhone": { "type": "string", "maxLength": 40 },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "confirmed", "preparing", "shipped", "delivered", "cancelled"]
+        },
+        "inventoryState": {
+          "type": "string",
+          "enum": ["none", "reserved", "delivered", "released"],
+          "description": "Estado idempotente de sincronización con inventario."
+        },
+        "items": { "type": "array", "description": "Lista acotada de productos del pedido (1-50)." },
+        "subtotal": { "type": "number" },
+        "discountAmount": { "type": "number" },
+        "couponCode": { "type": "string", "maxLength": 20 },
+        "shippingMethod": {
+          "type": "string",
+          "enum": [
+            "correoDomicilio",
+            "correoSucursal",
+            "andreaniDomicilio",
+            "andreaniSucursal",
+            "envioZona",
+            "retiroVendedor",
+            "coordinar"
+          ]
+        },
+        "shippingCost": { "type": "number" },
+        "isQuote": { "type": "boolean" },
+        "shipping": { "type": "object" },
+        "total": { "type": "number" },
+        "currency": { "type": "string", "enum": ["ARS"] },
+        "customerNotes": { "type": "string", "maxLength": 500 },
+        "adminNotes": { "type": "string", "maxLength": 1000 },
+        "statusMessage": { "type": "string", "maxLength": 300, "description": "Mensaje visible para el cliente al confirmar o cancelar." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "customerEmail", "customerName", "customerPhone",
+        "status", "items", "subtotal", "discountAmount", "couponCode",
+        "shippingMethod", "shippingCost", "isQuote", "shipping",
+        "total", "currency", "customerNotes", "adminNotes", "createdAt", "updatedAt"
+      ]
+    },
+    "Cart": {
+      "title": "Cart",
+      "description": "Carrito sincronizado por usuario autenticado (carts/{uid}).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "items": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "items", "updatedAt"]
+    },
+    "InventoryItem": {
+      "title": "InventoryItem",
+      "description": "Control de inventario interno por producto (inventory/{productId}).",
+      "type": "object",
+      "properties": {
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "productName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "sku": { "type": "string", "maxLength": 64 },
+        "stock": { "type": "number" },
+        "reserved": { "type": "number" },
+        "lowStockThreshold": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 400 },
+        "colorVariants": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["productId", "productName", "sku", "stock", "reserved", "lowStockThreshold", "notes", "updatedAt"]
+    },
+    "StoreSettings": {
+      "title": "StoreSettings",
+      "description": "Configuración general de la tienda (settings/store).",
+      "type": "object",
+      "properties": {
+        "whatsappNumber": { "type": "string", "maxLength": 30, "pattern": "^[0-9+\\-\\s()]*$" },
+        "defaultThemeColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$", "maxLength": 7 },
+        "priceColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$", "maxLength": 7 },
+        "offerPriceColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$", "maxLength": 7 },
+        "heroPriceColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$", "maxLength": 7 },
+        "heroAccentColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$", "maxLength": 7 },
+        "introImageUrl": { "type": "string", "maxLength": 1000 },
+        "introSpinFrames": { "type": "array" },
+        "instagramUrl": { "type": "string", "maxLength": 1000 },
+        "facebookUrl": { "type": "string", "maxLength": 1000 },
+        "tiktokUrl": { "type": "string", "maxLength": 1000 },
+        "termsText": { "type": "string", "maxLength": 5000 },
+        "correoEnabled": { "type": "boolean" },
+        "andreaniEnabled": { "type": "boolean" },
+        "shippingRates": { "type": "object" },
+        "sellerPickup": { "type": "object" }
+      },
+      "required": ["whatsappNumber", "defaultThemeColor"]
+    },
+    "Promo": {
+      "title": "Promo",
+      "description": "Promoción con descuento porcentual sobre una selección de productos.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 400 },
+        "productIds": { "type": "array" },
+        "discountPercent": { "type": "number" },
+        "startsAt": { "type": "string", "format": "date-time" },
+        "endsAt": { "type": "string", "format": "date-time" },
+        "active": { "type": "boolean" }
+      },
+      "required": ["name", "description", "productIds", "discountPercent", "startsAt", "endsAt", "active"]
+    },
+    "Coupon": {
+      "title": "Coupon",
+      "description": "Cupón de descuento aplicable al subtotal del pedido en el carrito.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 3, "maxLength": 20, "pattern": "^[A-Z0-9]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "type": { "type": "string", "enum": ["percent", "fixed"] },
+        "value": { "type": "number" },
+        "minSubtotal": { "type": "number" },
+        "maxDiscount": { "type": "number" },
+        "startsAt": { "type": "string", "format": "date-time" },
+        "endsAt": { "type": "string", "format": "date-time" },
+        "active": { "type": "boolean" },
+        "visible": { "type": "boolean" },
+        "excludeDiscounted": { "type": "boolean" }
+      },
+      "required": [
+        "code", "title", "type", "value", "minSubtotal", "maxDiscount",
+        "startsAt", "endsAt", "active", "visible", "excludeDiscounted"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Perfiles de usuario con rol estricto. Lectura individual por dueño o admin; listado y gestión solo por admin."
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Catálogo de productos. Lectura pública con active == true; lectura total y escritura solo para el administrador."
+    },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Categorías del catálogo. Lectura pública con active == true; lectura total y escritura solo para el administrador."
+    },
+    "/shippingZones/{zoneId}": {
+      "schema": { "$ref": "#/entities/ShippingZone" },
+      "description": "Zonas de envío local de Misiones. Lectura pública con active == true; lectura total y escritura solo para el administrador."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Pedidos de clientes. Lectura individual/listado solo por el dueño o el administrador. Creación en estado pending por usuario autenticado."
+    },
+    "/carts/{uid}": {
+      "schema": { "$ref": "#/entities/Cart" },
+      "description": "Carritos privados sincronizados. Acceso exclusivo del dueño."
+    },
+    "/inventory/{productId}": {
+      "schema": { "$ref": "#/entities/InventoryItem" },
+      "description": "Inventario interno por producto. Acceso exclusivo del administrador."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/StoreSettings" },
+      "description": "Configuración global de tienda en settings/store. Lectura pública de store; escritura solo por el administrador."
+    },
+    "/promos/{promoId}": {
+      "schema": { "$ref": "#/entities/Promo" },
+      "description": "Promociones del catálogo. Lectura pública con active == true; lectura total y escritura solo para el administrador."
+    },
+    "/coupons/{code}": {
+      "schema": { "$ref": "#/entities/Coupon" },
+      "description": "Cupones de descuento con ID igual al código. get si admin o active == true; list si admin o (active && visible); escritura solo admin."
+    }
+  }
+}

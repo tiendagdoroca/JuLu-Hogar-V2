@@ -1,0 +1,224 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+}
+
+:root {
+  --theme: #2c3e2e;
+  --theme-on: #ffffff;
+  --theme-muted: rgba(255, 255, 255, 0.78);
+  --theme-soft: rgba(255, 255, 255, 0.92);
+  --theme-soft-on: #121814;
+  --cream: #f4f5ec;
+  --cream-card: #fbfbf7;
+  --ink: #161c17;
+  --ink-muted: #566057;
+  --bg-canvas: #0b0d0c;
+  --text-primary: #f3f4f1;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    font-family: var(--font-sans);
+    overflow-x: hidden;
+    touch-action: pan-x pan-y;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  .font-display {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  button,
+  a {
+    cursor: pointer;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+  }
+}
+
+/* Prevent iOS Safari auto-zoom when focusing inputs with < 16px font-size */
+@media (max-width: 1023px) {
+  input,
+  select,
+  textarea {
+    font-size: max(16px, 1rem);
+  }
+}
+
+.theme-transition {
+  transition: background-color 600ms ease;
+}
+
+/* Deterrent content protection applied strictly to public storefront routes */
+.store-protected {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.store-protected input,
+.store-protected textarea,
+.store-protected select,
+.store-protected [contenteditable="true"] {
+  user-select: text;
+  -webkit-user-select: text;
+  -webkit-touch-callout: default;
+}
+
+.store-protected img {
+  -webkit-user-drag: none;
+  -webkit-touch-callout: none;
+  pointer-events: auto;
+}
+
+/* Safe area helpers */
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@keyframes chasing-squares-clockwise {
+  0%,
+  15% {
+    transform: translate3d(0, 0, 0);
+  }
+  25%,
+  40% {
+    transform: translate3d(calc(100% + var(--cs-gap, 4px)), 0, 0);
+  }
+  50%,
+  65% {
+    transform: translate3d(
+      calc(100% + var(--cs-gap, 4px)),
+      calc(100% + var(--cs-gap, 4px)),
+      0
+    );
+  }
+  75%,
+  90% {
+    transform: translate3d(0, calc(100% + var(--cs-gap, 4px)), 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.chasing-square {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: calc((100% - var(--cs-gap, 4px)) / 2);
+  height: calc((100% - var(--cs-gap, 4px)) / 2);
+  border-radius: 24%;
+  animation: chasing-squares-clockwise 2s ease-in-out infinite;
+  will-change: transform;
+}
+
+.chasing-square-paused {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chasing-square {
+    animation: none;
+  }
+  .chasing-square-1 {
+    transform: translate3d(0, 0, 0);
+  }
+  .chasing-square-2 {
+    transform: translate3d(calc(100% + var(--cs-gap, 4px)), 0, 0);
+  }
+  .chasing-square-3 {
+    transform: translate3d(
+      calc(100% + var(--cs-gap, 4px)),
+      calc(100% + var(--cs-gap, 4px)),
+      0
+    );
+  }
+}
+
+@keyframes card-drop {
+  from {
+    opacity: 0;
+    transform: translateY(-20px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.card-drop-in {
+  animation: card-drop 550ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+.card-drop-delay {
+  animation-delay: 90ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card-drop-in {
+    animation: none;
+  }
+}
+
+/* Custom touch-friendly styling for ColorPickerSheet (react-colorful) */
+.br-color-picker.react-colorful {
+  width: 100%;
+  gap: 16px;
+}
+
+.br-color-picker .react-colorful__saturation {
+  height: 13rem; /* h-52 */
+  border-radius: 1rem; /* rounded-2xl */
+  border-bottom: none;
+  touch-action: none;
+}
+
+.br-color-picker .react-colorful__hue {
+  height: 20px;
+  border-radius: 9999px;
+  touch-action: none;
+}
+
+.br-color-picker .react-colorful__pointer {
+  width: 28px;
+  height: 28px;
+  border: 3px solid #ffffff;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+}
+
+.br-color-picker .react-colorful__hue-pointer {
+  width: 28px;
+  height: 28px;
+  border: 3px solid #ffffff;
+}
