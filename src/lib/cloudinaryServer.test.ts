@@ -6,11 +6,8 @@ import {
   DEFAULT_CLOUDINARY_UPLOAD_PRESET,
   getCloudinaryServerConfig,
   isAllowedCloudinaryUrl,
-  isAllowedProductImageRecord,
-  isValidProductPublicId,
   isValidPublicId,
   MAX_CLOUDINARY_IMAGE_BYTES,
-  sanitizeAndValidateProductImages,
   signCloudinaryParams,
   validateUploadMetadata,
 } from './cloudinaryServer.ts';
@@ -54,45 +51,11 @@ describe('Cloudinary public_id and URL validation', () => {
     assert.equal(isValidPublicId('a'.repeat(301)), false);
   });
 
-  it('validates res.cloudinary.com URLs strictly against cloud name, asset_folder, and public_id pattern', () => {
+  it('validates res.cloudinary.com URLs strictly against the configured cloud name', () => {
     assert.equal(
       isAllowedCloudinaryUrl('https://res.cloudinary.com/dm6vbfbnf/image/upload/v1/abc.png'),
       true
     );
-    assert.equal(
-      isAllowedCloudinaryUrl(
-        'https://res.cloudinary.com/dm6vbfbnf/image/upload/v1798404540/images_JuLuCargamarta/azul.png',
-        {
-          cloudName: 'dm6vbfbnf',
-          assetFolder: 'images_JuLuCargamarta',
-          publicId: 'images_JuLuCargamarta/azul',
-        }
-      ),
-      true
-    );
-    assert.equal(
-      isAllowedCloudinaryUrl(
-        'https://res.cloudinary.com/dm6vbfbnf/image/upload/v1798404540/azul.png',
-        {
-          cloudName: 'dm6vbfbnf',
-          assetFolder: 'images_JuLuCargamarta',
-          publicId: 'images_JuLuCargamarta/azul',
-        }
-      ),
-      true
-    );
-    assert.equal(
-      isAllowedCloudinaryUrl(
-        'https://res.cloudinary.com/dm6vbfbnf/image/upload/f_auto,q_auto/v1798404533/xal3wyxcchursomt8oc1.png',
-        {
-          cloudName: 'dm6vbfbnf',
-          assetFolder: 'images_JuLuCargamarta',
-          publicId: 'xal3wyxcchursomt8oc1',
-        }
-      ),
-      true
-    );
-
     assert.equal(
       isAllowedCloudinaryUrl('https://res.cloudinary.com/ssuzjqce/image/upload/v1/abc.png'),
       false
@@ -102,60 +65,6 @@ describe('Cloudinary public_id and URL validation', () => {
       false
     );
     assert.equal(isAllowedCloudinaryUrl('https://evil.example/dm6vbfbnf/image/upload/a.png'), false);
-    assert.equal(
-      isAllowedCloudinaryUrl('https://res.cloudinary.com/dm6vbfbnf/image/upload/v1/other_folder/abc.png'),
-      false
-    );
-    assert.equal(
-      isAllowedCloudinaryUrl('https://res.cloudinary.com/dm6vbfbnf/video/upload/v1/abc.mp4'),
-      false
-    );
-    assert.equal(
-      isAllowedCloudinaryUrl('https://res.cloudinary.com/dm6vbfbnf/image/upload/v1/abc.svg'),
-      false
-    );
-    assert.equal(
-      isAllowedCloudinaryUrl('https://res.cloudinary.com/dm6vbfbnf/image/upload/v1/abc.png', {
-        publicId: 'other_folder/abc',
-      }),
-      false
-    );
-    assert.equal(
-      isAllowedCloudinaryUrl('https://res.cloudinary.com/dm6vbfbnf/image/upload/v1/abc.png', {
-        publicId: 'different_id',
-      }),
-      false
-    );
-    assert.equal(isValidProductPublicId('other_folder/abc', 'images_JuLuCargamarta'), false);
-  });
-
-  it('validates and sanitizes product image records, rejecting untrusted URLs', () => {
-    assert.equal(
-      isAllowedProductImageRecord({
-        secureUrl: 'https://res.cloudinary.com/dm6vbfbnf/image/upload/v1/xal3wyxcchursomt8oc1.png',
-        publicId: 'xal3wyxcchursomt8oc1',
-      }),
-      true
-    );
-
-    const sanitized = sanitizeAndValidateProductImages([
-      {
-        secureUrl: 'https://res.cloudinary.com/dm6vbfbnf/image/upload/v1/images_JuLuCargamarta/termo.webp',
-        publicId: 'images_JuLuCargamarta/termo',
-      },
-    ]);
-    assert.equal(sanitized.length, 1);
-
-    assert.throws(
-      () =>
-        sanitizeAndValidateProductImages([
-          {
-            secureUrl: 'https://res.cloudinary.com/other_cloud/image/upload/v1/termo.png',
-            publicId: 'termo',
-          },
-        ]),
-      /Cloudinary configurados/
-    );
   });
 });
 

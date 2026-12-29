@@ -73,17 +73,6 @@ export function buildSavedOrderWhatsappUrl(
       city: order.shipping.city ?? '',
       address: order.shipping.address ?? '',
       branch: order.shipping.branch ?? '',
-      firstName: order.shipping.firstName ?? '',
-      lastName: order.shipping.lastName ?? '',
-      street: order.shipping.street ?? '',
-      streetNumber: order.shipping.streetNumber ?? '',
-      floorApt: order.shipping.floorApt ?? '',
-      neighborhood: order.shipping.neighborhood ?? '',
-      references: order.shipping.references ?? '',
-      shippingZoneId: order.shipping.shippingZoneId ?? '',
-      shippingZoneName: order.shipping.shippingZoneName ?? '',
-      mapsUrl: order.shipping.mapsUrl ?? '',
-      pickupAddress: order.shipping.pickupAddress ?? '',
     },
   });
 

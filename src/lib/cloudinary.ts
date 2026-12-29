@@ -1,21 +1,14 @@
 import { PRODUCT_COLOR_HEX, type ProductImage } from '../types/store';
-import {
-  DEFAULT_CLOUDINARY_ASSET_FOLDER,
-  DEFAULT_CLOUDINARY_CLOUD_NAME,
-  DEFAULT_CLOUDINARY_UPLOAD_PRESET,
-  isAllowedProductImageRecord,
-  isValidProductPublicId,
-} from './cloudinaryUrl.ts';
 
 export const CLOUDINARY_CLOUD_NAME =
   (typeof import.meta !== 'undefined' && import.meta.env?.VITE_CLOUDINARY_CLOUD_NAME) ||
-  DEFAULT_CLOUDINARY_CLOUD_NAME;
+  'dm6vbfbnf';
 export const CLOUDINARY_UPLOAD_PRESET =
   (typeof import.meta !== 'undefined' && import.meta.env?.VITE_CLOUDINARY_UPLOAD_PRESET) ||
-  DEFAULT_CLOUDINARY_UPLOAD_PRESET;
+  'images_JuLuprincipal';
 export const CLOUDINARY_ASSET_FOLDER =
   (typeof import.meta !== 'undefined' && import.meta.env?.VITE_CLOUDINARY_ASSET_FOLDER) ||
-  DEFAULT_CLOUDINARY_ASSET_FOLDER;
+  'images_JuLuCargamarta';
 export const CLOUDINARY_FOLDER = CLOUDINARY_ASSET_FOLDER;
 export const CLOUDINARY_UPLOAD_URL = `https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/image/upload`;
 
@@ -46,7 +39,6 @@ export interface CloudinaryAdminStatus {
   uploadPreset: string;
   assetFolder: string;
   unsignedUploadReady: boolean;
-  signedUploadReady?: boolean;
   signedDeleteReady: boolean;
   missingSecrets: string[];
 }
@@ -111,35 +103,11 @@ export async function getCloudinaryAdminStatus(
   }
 }
 
-interface UploadPrecheckConfig {
-  cloudName: string;
-  uploadPreset: string;
-  assetFolder: string;
-}
-
-type SignedUploadResolution =
-  | {
-      mode: 'signed';
-      cloudName: string;
-      apiKey: string;
-      assetFolder: string;
-      timestamp: number;
-      signature: string;
-    }
-  | {
-      mode: 'unsigned';
-    };
-
-export interface UploadProductImageOptions {
-  fetchImpl?: typeof fetch;
-}
-
 async function authorizeAndValidateUploadOnServer(
   file: File,
-  idToken: string,
-  fetchImpl: typeof fetch
-): Promise<UploadPrecheckConfig> {
-  const res = await fetchImpl('/api/cloudinary/validate-upload', {
+  idToken: string
+): Promise<void> {
+  const res = await fetch('/api/cloudinary/validate-upload', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -164,93 +132,6 @@ async function authorizeAndValidateUploadOnServer(
     }
     throw new Error(message);
   }
-
-  const body = (await res.json().catch(() => ({}))) as {
-    cloudName?: unknown;
-    uploadPreset?: unknown;
-    assetFolder?: unknown;
-  };
-
-  return {
-    cloudName:
-      typeof body.cloudName === 'string' && body.cloudName.trim()
-        ? body.cloudName.trim()
-        : CLOUDINARY_CLOUD_NAME,
-    uploadPreset:
-      typeof body.uploadPreset === 'string' && body.uploadPreset.trim()
-        ? body.uploadPreset.trim()
-        : CLOUDINARY_UPLOAD_PRESET,
-    assetFolder:
-      typeof body.assetFolder === 'string' && body.assetFolder.trim()
-        ? body.assetFolder.trim()
-        : CLOUDINARY_ASSET_FOLDER,
-  };
-}
-
-async function requestSignedUploadParams(
-  file: File,
-  idToken: string,
-  fetchImpl: typeof fetch
-): Promise<SignedUploadResolution> {
-  const res = await fetchImpl('/api/cloudinary/sign-upload', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${idToken}`,
-    },
-    body: JSON.stringify({
-      mimeType: file.type,
-      filename: file.name,
-      bytes: file.size,
-    }),
-  });
-
-  const body = (await res.json().catch(() => ({}))) as {
-    cloudName?: unknown;
-    apiKey?: unknown;
-    assetFolder?: unknown;
-    timestamp?: unknown;
-    signature?: unknown;
-    signedConfigured?: unknown;
-    missingSecrets?: unknown;
-    error?: unknown;
-  };
-
-  if (
-    res.status === 503 &&
-    (body.signedConfigured === false || Array.isArray(body.missingSecrets))
-  ) {
-    return { mode: 'unsigned' };
-  }
-
-  if (!res.ok) {
-    const message =
-      typeof body.error === 'string' && body.error.trim()
-        ? body.error
-        : 'No se pudo obtener la firma de carga en el servidor.';
-    throw new Error(message);
-  }
-
-  const cloudName = typeof body.cloudName === 'string' ? body.cloudName.trim() : '';
-  const apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
-  const assetFolder = typeof body.assetFolder === 'string' ? body.assetFolder.trim() : '';
-  const signature = typeof body.signature === 'string' ? body.signature.trim() : '';
-  const timestamp = typeof body.timestamp === 'number' && Number.isFinite(body.timestamp)
-    ? Math.floor(body.timestamp)
-    : 0;
-
-  if (!cloudName || !apiKey || !assetFolder || !signature || timestamp <= 0) {
-    throw new Error('La respuesta de firma del servidor es incompleta.');
-  }
-
-  return {
-    mode: 'signed',
-    cloudName,
-    apiKey,
-    assetFolder,
-    timestamp,
-    signature,
-  };
 }
 
 export async function uploadIntroImage(
@@ -268,8 +149,7 @@ export async function uploadIntroImage(
 export async function uploadProductImage(
   file: File,
   idToken: string,
-  signal?: AbortSignal,
-  options?: UploadProductImageOptions
+  signal?: AbortSignal
 ): Promise<ProductImage> {
   const validationError = validateImageFile(file);
   if (validationError) {
@@ -279,35 +159,17 @@ export async function uploadProductImage(
     throw new Error('Se requiere sesión de administrador para subir imágenes.');
   }
 
-  const fetchImpl = options?.fetchImpl ?? fetch;
-
-  // 1. Server-side Firebase admin role + MIME/extension/size pre-check.
-  const precheck = await authorizeAndValidateUploadOnServer(file, idToken, fetchImpl);
-
-  // 2. Prefer signed upload via /api/cloudinary/sign-upload; fall back to unsigned only when unconfigured (503).
-  const signResult = await requestSignedUploadParams(file, idToken, fetchImpl);
-
-  const targetCloudName =
-    signResult.mode === 'signed' ? signResult.cloudName : precheck.cloudName;
-  const targetAssetFolder =
-    signResult.mode === 'signed' ? signResult.assetFolder : precheck.assetFolder;
-  const uploadUrl = `https://api.cloudinary.com/v1_1/${targetCloudName}/image/upload`;
+  // Server-side Firebase admin role + MIME/extension/size validation before calling Cloudinary.
+  await authorizeAndValidateUploadOnServer(file, idToken);
 
   const formData = new FormData();
   formData.append('file', file);
-  if (signResult.mode === 'signed') {
-    formData.append('api_key', signResult.apiKey);
-    formData.append('timestamp', String(signResult.timestamp));
-    formData.append('signature', signResult.signature);
-    formData.append('asset_folder', signResult.assetFolder);
-  } else {
-    formData.append('upload_preset', precheck.uploadPreset);
-    formData.append('asset_folder', precheck.assetFolder);
-  }
+  formData.append('upload_preset', CLOUDINARY_UPLOAD_PRESET);
+  formData.append('asset_folder', CLOUDINARY_ASSET_FOLDER);
 
   let response: Response;
   try {
-    response = await fetchImpl(uploadUrl, {
+    response = await fetch(CLOUDINARY_UPLOAD_URL, {
       method: 'POST',
       body: formData,
       signal,
@@ -335,44 +197,16 @@ export async function uploadProductImage(
   const data = (await response.json()) as {
     secure_url?: unknown;
     public_id?: unknown;
-    asset_folder?: unknown;
   };
 
   if (typeof data.secure_url !== 'string' || !data.secure_url.startsWith('https://')) {
     throw new Error('La respuesta de carga no incluyó una URL válida.');
   }
 
-  const uploadedPublicId = typeof data.public_id === 'string' ? data.public_id.trim() : '';
-  const uploadedAssetFolder =
-    typeof data.asset_folder === 'string' ? data.asset_folder.trim() : '';
-
-  if (
-    uploadedAssetFolder &&
-    uploadedAssetFolder !== targetAssetFolder &&
-    !uploadedAssetFolder.startsWith(`${targetAssetFolder}/`)
-  ) {
-    throw new Error('La imagen se subió a una carpeta de Cloudinary no permitida.');
-  }
-
-  if (!uploadedPublicId || !isValidProductPublicId(uploadedPublicId, targetAssetFolder)) {
-    throw new Error('La imagen subida tiene un public_id inválido o fuera de la carpeta permitida.');
-  }
-
-  const imageRecord: ProductImage = {
-    secureUrl: data.secure_url.trim(),
-    publicId: uploadedPublicId,
+  return {
+    secureUrl: data.secure_url,
+    publicId: typeof data.public_id === 'string' ? data.public_id : '',
   };
-
-  if (
-    !isAllowedProductImageRecord(imageRecord, {
-      cloudName: targetCloudName,
-      assetFolder: targetAssetFolder,
-    })
-  ) {
-    throw new Error('La URL devuelta por Cloudinary no pertenece al cloud o carpeta esperados.');
-  }
-
-  return imageRecord;
 }
 
 export async function deleteCloudinaryImage(

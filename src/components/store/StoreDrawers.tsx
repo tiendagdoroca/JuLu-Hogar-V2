@@ -1,27 +1,23 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { BottomSheet } from '../BottomSheet';
+import { BottomSheet, OptionPickerSheet } from '../BottomSheet';
 import {
   AtSign,
   Check,
   ChevronDown,
   ChevronRight,
-  ExternalLink,
   FileText,
   Heart,
   Info,
   LayoutGrid,
   Loader2,
   LogOut,
-  Map as MapIcon,
-  MapPin,
   MessageCircle,
   Minus,
   Plus,
   ShieldCheck,
   ShoppingBag,
-  Store,
   Ticket,
   Trash2,
   Truck,
@@ -31,13 +27,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useShop } from '../../context/ShopContext';
 import { buildCategoryTree } from '../../lib/categories';
 import {
-  buildOrderShippingPayload,
-  isSellerPickupConfigured,
-  validateDeliveryDetails,
-} from '../../lib/deliveryDetails';
-import {
   SHIPPING_METHOD_LABELS,
-  buildOrderWhatsappMessage,
   buildWhatsappUrl,
   extractPostalCodeDigits,
   formatARS,
@@ -46,36 +36,27 @@ import {
   isValidHttpsUrl,
   normalizeHex,
 } from '../../lib/format';
-import { isValidGoogleMapsUrl } from '../../lib/googleMaps';
 import {
+  SHIPPING_PROVINCE_OPTIONS,
   hasShippingQtyChangedForMethod,
   resolveCarrierRates,
+  resolveDefaultShippingMethod,
   type ShippingRates,
 } from '../../lib/shippingRates';
-import { computeOrderLineTotal, computeOrderTotals } from '../../lib/rbac';
 import {
   evaluateCoupon,
   formatCouponDiscountLabel,
   isValidCouponCode,
   normalizeCouponCode,
 } from '../../lib/coupons';
-import {
-  getCouponByCode,
-  getPublicCoupons,
-  subscribePublicSettings,
-  subscribePublicShippingZones,
-} from '../../services/storeService';
+import { getCouponByCode, getPublicCoupons } from '../../services/storeService';
 import {
   ADMIN_PATH,
   DEFAULT_STORE_SETTINGS,
   type Category,
   type Coupon,
-  type OrderShippingSummary,
   type Product,
-  type SellerPickup,
   type ShippingMethodKey,
-  type ShippingZone,
-  type StoreSettings,
 } from '../../types/store';
 import { ImageWithFallback } from '../ImageWithFallback';
 import { PriceTag } from './PriceTag';
@@ -390,45 +371,41 @@ export function MenuDrawer({
   );
 }
 
+/* ==================== PROVINCE PICKER BOTTOM SHEET ==================== */
+function ProvincePickerSheet({
+  open,
+  selectedProvince,
+  onSelect,
+  onClose,
+}: {
+  open: boolean;
+  selectedProvince: string;
+  onSelect: (province: string) => void;
+  onClose: () => void;
+}) {
+  return (
+    <OptionPickerSheet
+      open={open}
+      onClose={onClose}
+      title="Elegí tu provincia"
+      variant="light"
+      zIndexClass="z-[70]"
+      selectedValue={selectedProvince}
+      onSelect={onSelect}
+      options={SHIPPING_PROVINCE_OPTIONS.map((prov) => ({ value: prov, label: prov }))}
+    />
+  );
+}
+
 /* ==================== CART DRAWER ==================== */
-const FIXED_SHIPPING_PROVINCE = 'Misiones';
-
-type CarrierMethodKey =
-  | 'correoDomicilio'
-  | 'correoSucursal'
-  | 'andreaniDomicilio'
-  | 'andreaniSucursal';
-
-type ShippingFieldKey =
-  | 'method'
-  | 'shippingZoneId'
-  | 'firstName'
-  | 'lastName'
-  | 'fullName'
-  | 'dni'
-  | 'phone'
-  | 'street'
-  | 'streetNumber'
-  | 'floorApt'
-  | 'neighborhood'
-  | 'postalCodeRaw'
-  | 'city'
-  | 'references'
-  | 'mapsUrl'
-  | 'branch'
-  | 'address';
-
 function isBranchMethod(method: ShippingMethodKey | null): boolean {
   return method === 'correoSucursal' || method === 'andreaniSucursal';
 }
 
-function isCarrierMethod(method: ShippingMethodKey | null): method is CarrierMethodKey {
-  return (
-    method === 'correoDomicilio' ||
-    method === 'correoSucursal' ||
-    method === 'andreaniDomicilio' ||
-    method === 'andreaniSucursal'
-  );
+function isCarrierMethod(
+  method: ShippingMethodKey | null
+): method is Exclude<ShippingMethodKey, 'coordinar'> {
+  return method !== null && method !== 'coordinar';
 }
 
 export function CartDrawer({
@@ -438,7 +415,6 @@ export function CartDrawer({
   shippingRates,
   correoEnabled = true,
   andreaniEnabled = true,
-  sellerPickup,
   priceColor,
   offerPriceColor,
 }: {
@@ -448,7 +424,6 @@ export function CartDrawer({
   shippingRates?: ShippingRates;
   correoEnabled?: boolean;
   andreaniEnabled?: boolean;
-  sellerPickup?: SellerPickup;
   priceColor?: string;
   offerPriceColor?: string;
 }) {
@@ -489,40 +464,33 @@ export function CartDrawer({
     '#F4F5EC'
   );
 
-  const [liveSettings, setLiveSettings] = useState<StoreSettings | null>(null);
-  const [liveSettingsLoaded, setLiveSettingsLoaded] = useState(false);
-  const [liveZones, setLiveZones] = useState<ShippingZone[]>([]);
-  const [liveZonesLoaded, setLiveZonesLoaded] = useState(false);
-  const [zoneSheetOpen, setZoneSheetOpen] = useState(false);
-  const [shippingLiveNotice, setShippingLiveNotice] = useState<string | null>(null);
-  const [geoBusy, setGeoBusy] = useState(false);
-  const [geoFeedback, setGeoFeedback] = useState<string | null>(null);
-
   const [shippingOpen, setShippingOpen] = useState(false);
   const [shippingSettledOpen, setShippingSettledOpen] = useState(false);
   const shippingPanelRef = useRef<HTMLDivElement>(null);
   const shippingCardRef = useRef<HTMLDivElement>(null);
+  const provinceBtnRef = useRef<HTMLButtonElement>(null);
   const methodGroupRef = useRef<HTMLDivElement>(null);
-  const zoneSelectRef = useRef<HTMLButtonElement>(null);
-  const firstNameInputRef = useRef<HTMLInputElement>(null);
-  const lastNameInputRef = useRef<HTMLInputElement>(null);
   const fullNameInputRef = useRef<HTMLInputElement>(null);
   const dniInputRef = useRef<HTMLInputElement>(null);
   const phoneInputRef = useRef<HTMLInputElement>(null);
-  const streetInputRef = useRef<HTMLInputElement>(null);
-  const streetNumberInputRef = useRef<HTMLInputElement>(null);
-  const floorAptInputRef = useRef<HTMLInputElement>(null);
-  const neighborhoodInputRef = useRef<HTMLInputElement>(null);
   const postalCodeInputRef = useRef<HTMLInputElement>(null);
   const cityInputRef = useRef<HTMLInputElement>(null);
-  const referencesInputRef = useRef<HTMLInputElement>(null);
-  const mapsUrlInputRef = useRef<HTMLInputElement>(null);
   const branchInputRef = useRef<HTMLInputElement>(null);
   const addressInputRef = useRef<HTMLInputElement>(null);
   const shakeTimerRef = useRef<number | null>(null);
   const scrollTimerRef = useRef<number | null>(null);
+  const [provinceSheetOpen, setProvinceSheetOpen] = useState(false);
   const [shippingFieldError, setShippingFieldError] = useState<{
-    field: ShippingFieldKey;
+    field:
+      | 'province'
+      | 'method'
+      | 'fullName'
+      | 'dni'
+      | 'phone'
+      | 'postalCodeRaw'
+      | 'city'
+      | 'branch'
+      | 'address';
     message: string;
   } | null>(null);
   const [shippingShake, setShippingShake] = useState(false);
@@ -555,7 +523,6 @@ export function CartDrawer({
     shippingMethod: ShippingMethodKey | null;
     shippingCost: number;
     isQuote: boolean;
-    shipping: OrderShippingSummary | null;
     total: number;
   } | null>(null);
   const orderSubmitLockRef = useRef(false);
@@ -584,38 +551,12 @@ export function CartDrawer({
 
   useEffect(() => {
     if (!open) {
+      setProvinceSheetOpen(false);
       setCouponSheetOpen(false);
       setCouponJustApplied(null);
       setOrderError(null);
       setConfirmedOrder(null);
-      setGeoFeedback(null);
-      setLiveSettingsLoaded(false);
-      setLiveZonesLoaded(false);
-      return;
     }
-
-    const unsubSettings = subscribePublicSettings(
-      (next) => {
-        setLiveSettings(next);
-        setLiveSettingsLoaded(true);
-      },
-      () => {
-        setLiveSettingsLoaded(true);
-      }
-    );
-    const unsubZones = subscribePublicShippingZones(
-      (zones) => {
-        setLiveZones(zones.filter((z) => z.active));
-        setLiveZonesLoaded(true);
-      },
-      () => {
-        setLiveZonesLoaded(true);
-      }
-    );
-    return () => {
-      unsubSettings();
-      unsubZones();
-    };
   }, [open]);
 
   useEffect(() => {
@@ -672,31 +613,18 @@ export function CartDrawer({
     }
   }, [shippingOpen]);
 
-  const effectiveShippingRates = liveSettings?.shippingRates ?? shippingRates;
-  const effectiveCorreoEnabled = liveSettings
-    ? liveSettings.correoEnabled !== false
-    : correoEnabled;
-  const effectiveAndreaniEnabled = liveSettings
-    ? liveSettings.andreaniEnabled !== false
-    : andreaniEnabled;
-  const effectiveSellerPickup = liveSettings?.sellerPickup ?? sellerPickup;
-  const isPickupAvailable = isSellerPickupConfigured(effectiveSellerPickup);
-  const activeZones = liveZones.filter((z) => z.active);
-  const selectedActiveZone = activeZones.find(
-    (z) => z.id === (shippingDetails.shippingZoneId ?? '').trim()
-  );
-
   const extractedCP = extractPostalCodeDigits(shippingDetails.postalCodeRaw);
   const hasRawCP = shippingDetails.postalCodeRaw.trim().length > 0;
   const hasValidCP = extractedCP.length === 4;
 
-  const carrierAvailability = {
-    correoEnabled: effectiveCorreoEnabled,
-    andreaniEnabled: effectiveAndreaniEnabled,
-  };
+  const isProvinceSelected = (SHIPPING_PROVINCE_OPTIONS as readonly string[]).includes(
+    shippingDetails.province
+  );
+  const selectedProvince = isProvinceSelected ? shippingDetails.province : '';
+  const carrierAvailability = { correoEnabled, andreaniEnabled };
   const carrierRates = resolveCarrierRates(
-    effectiveShippingRates,
-    FIXED_SHIPPING_PROVINCE,
+    shippingRates,
+    selectedProvince,
     cartCount,
     carrierAvailability
   );
@@ -706,59 +634,42 @@ export function CartDrawer({
     cartCount
   );
 
-  // Keep selected shipping option and cost synced with live settings, zones, and unit count.
-  // Never preselect another option automatically and never clear envioZona/retiroVendedor from carrier changes.
+  // Keep selected shipping option and cost synced with live rates and total unit count
   useEffect(() => {
-    if (shippingDetails.method === 'coordinar') {
+    const availability = { correoEnabled, andreaniEnabled };
+    const liveCarrierRates = resolveCarrierRates(
+      shippingRates,
+      selectedProvince,
+      cartCount,
+      availability
+    );
+    const defaultMethod = resolveDefaultShippingMethod(
+      shippingRates,
+      selectedProvince,
+      cartCount,
+      availability
+    );
+
+    if (shippingDetails.method === null && defaultMethod === 'coordinar') {
       setShippingDetails((prev) => ({
         ...prev,
-        province: FIXED_SHIPPING_PROVINCE,
-        method: null,
+        method: 'coordinar',
         cost: 0,
         isQuote: false,
-        accepted: false,
-        acceptedPairCount: undefined,
-      }));
-      setShippingLiveNotice(
-        'La opción "Coordinar con el vendedor" ya no está disponible. Elegí otro método de entrega.'
-      );
-      return;
-    }
-
-    if (shippingDetails.province !== FIXED_SHIPPING_PROVINCE) {
-      setShippingDetails((prev) => ({
-        ...prev,
-        province: FIXED_SHIPPING_PROVINCE,
-        accepted: prev.province && prev.province !== FIXED_SHIPPING_PROVINCE ? false : prev.accepted,
       }));
       return;
     }
 
     if (isCarrierMethod(shippingDetails.method)) {
-      const liveCarrierRates = resolveCarrierRates(
-        effectiveShippingRates,
-        FIXED_SHIPPING_PROVINCE,
-        cartCount,
-        {
-          correoEnabled: effectiveCorreoEnabled,
-          andreaniEnabled: effectiveAndreaniEnabled,
-        }
-      );
       const matched = liveCarrierRates.find((r) => r.key === shippingDetails.method);
       if (!matched) {
         setShippingDetails((prev) => ({
           ...prev,
-          method: null,
+          method: defaultMethod,
           cost: 0,
           isQuote: false,
           accepted: false,
-          acceptedPairCount: undefined,
         }));
-        setShippingLiveNotice(
-          cartCount >= 3
-            ? 'Correo Argentino y Andreani están disponibles para 1 o 2 unidades. Elegí otra opción de entrega.'
-            : 'El método de envío que habías elegido ya no está disponible. Elegí otra opción.'
-        );
         return;
       }
 
@@ -774,116 +685,17 @@ export function CartDrawer({
           isQuote: nextIsQuote,
           accepted: false,
         }));
-        setShippingLiveNotice(
-          'Cambió la tarifa de envío seleccionada. Revisá el costo y volvé a aceptar.'
-        );
-      }
-      return;
-    }
-
-    if (shippingDetails.method === 'envioZona' && liveZonesLoaded) {
-      const zoneId = (shippingDetails.shippingZoneId ?? '').trim();
-      if (!zoneId) {
-        if (shippingDetails.accepted) {
-          setShippingDetails((prev) => ({ ...prev, accepted: false }));
-          setShippingLiveNotice('Elegí una localidad activa para continuar.');
-        }
-        return;
-      }
-      const matchedZone = activeZones.find((z) => z.id === zoneId);
-      if (!matchedZone) {
-        setShippingDetails((prev) => ({
-          ...prev,
-          shippingZoneId: '',
-          shippingZoneName: '',
-          city: prev.city === prev.shippingZoneName ? '' : prev.city,
-          cost: 0,
-          isQuote: false,
-          accepted: false,
-        }));
-        setShippingLiveNotice(
-          'La localidad de envío que habías elegido ya no está disponible. Revisá el envío.'
-        );
-        return;
-      }
-      if (
-        shippingDetails.cost !== matchedZone.cost ||
-        shippingDetails.shippingZoneName !== matchedZone.name ||
-        shippingDetails.city !== matchedZone.name ||
-        shippingDetails.isQuote === true
-      ) {
-        setShippingDetails((prev) => ({
-          ...prev,
-          shippingZoneName: matchedZone.name,
-          city: matchedZone.name,
-          cost: matchedZone.cost,
-          isQuote: false,
-          accepted: false,
-        }));
-        setShippingLiveNotice(
-          'Cambió el costo o el nombre de la localidad elegida. Revisá el envío y volvé a aceptar.'
-        );
-      }
-      return;
-    }
-
-    if (shippingDetails.method === 'retiroVendedor' && liveSettingsLoaded) {
-      if (!isPickupAvailable || !effectiveSellerPickup) {
-        setShippingDetails((prev) => ({
-          ...prev,
-          method: null,
-          cost: 0,
-          isQuote: false,
-          pickupAddress: '',
-          mapsUrl: '',
-          accepted: false,
-        }));
-        setShippingLiveNotice(
-          'El retiro en punto del vendedor ya no está disponible. Elegí otra opción de entrega.'
-        );
-        return;
-      }
-      const nextAddr = effectiveSellerPickup.address.trim();
-      const nextMaps = effectiveSellerPickup.mapsUrl.trim();
-      if (
-        (shippingDetails.pickupAddress ?? '').trim() !== nextAddr ||
-        (shippingDetails.mapsUrl ?? '').trim() !== nextMaps ||
-        shippingDetails.cost !== 0 ||
-        shippingDetails.isQuote === true
-      ) {
-        setShippingDetails((prev) => ({
-          ...prev,
-          pickupAddress: nextAddr,
-          mapsUrl: nextMaps,
-          cost: 0,
-          isQuote: false,
-          accepted: false,
-        }));
-        setShippingLiveNotice(
-          'Cambió la dirección o ubicación del punto de retiro. Revisá los datos y volvé a aceptar.'
-        );
       }
     }
   }, [
-    effectiveShippingRates,
-    effectiveCorreoEnabled,
-    effectiveAndreaniEnabled,
-    effectiveSellerPickup,
-    isPickupAvailable,
-    liveSettingsLoaded,
-    liveZonesLoaded,
-    activeZones,
+    shippingRates,
+    correoEnabled,
+    andreaniEnabled,
+    selectedProvince,
     cartCount,
     shippingDetails.method,
-    shippingDetails.province,
     shippingDetails.cost,
     shippingDetails.isQuote,
-    shippingDetails.accepted,
-    shippingDetails.shippingZoneId,
-    shippingDetails.shippingZoneName,
-    shippingDetails.city,
-    shippingDetails.pickupAddress,
-    shippingDetails.mapsUrl,
     setShippingDetails,
   ]);
 
@@ -907,46 +719,34 @@ export function CartDrawer({
   });
 
   availableOptions.push({
-    key: 'envioZona',
-    label: SHIPPING_METHOD_LABELS.envioZona,
-    priceLabel: selectedActiveZone ? formatARS(selectedActiveZone.cost) : '',
-    cost: selectedActiveZone ? selectedActiveZone.cost : 0,
+    key: 'coordinar',
+    label: SHIPPING_METHOD_LABELS.coordinar,
+    priceLabel: '',
+    cost: 0,
     isQuote: false,
-    sublabel: selectedActiveZone
-      ? selectedActiveZone.name
-      : liveZonesLoaded && activeZones.length === 0
-        ? 'No hay localidades disponibles por el momento'
-        : 'Elegí tu localidad de Misiones',
+    sublabel: 'Acordás el envío por WhatsApp',
   });
 
-  if (isPickupAvailable && effectiveSellerPickup) {
-    availableOptions.push({
-      key: 'retiroVendedor',
-      label: SHIPPING_METHOD_LABELS.retiroVendedor,
-      priceLabel: formatARS(0),
-      cost: 0,
-      isQuote: false,
-      sublabel: effectiveSellerPickup.address.trim(),
-    });
-  }
-
-  const focusShippingField = (field: ShippingFieldKey) => {
-    const map: Record<ShippingFieldKey, HTMLElement | null> = {
+  const focusShippingField = (
+    field:
+      | 'province'
+      | 'method'
+      | 'fullName'
+      | 'dni'
+      | 'phone'
+      | 'postalCodeRaw'
+      | 'city'
+      | 'branch'
+      | 'address'
+  ) => {
+    const map: Record<typeof field, HTMLElement | null> = {
+      province: provinceBtnRef.current,
       method: methodGroupRef.current,
-      shippingZoneId: zoneSelectRef.current,
-      firstName: firstNameInputRef.current,
-      lastName: lastNameInputRef.current,
       fullName: fullNameInputRef.current,
       dni: dniInputRef.current,
       phone: phoneInputRef.current,
-      street: streetInputRef.current,
-      streetNumber: streetNumberInputRef.current,
-      floorApt: floorAptInputRef.current,
-      neighborhood: neighborhoodInputRef.current,
       postalCodeRaw: postalCodeInputRef.current,
       city: cityInputRef.current,
-      references: referencesInputRef.current,
-      mapsUrl: mapsUrlInputRef.current,
       branch: branchInputRef.current,
       address: addressInputRef.current,
     };
@@ -955,19 +755,41 @@ export function CartDrawer({
     el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     if (
       el instanceof HTMLInputElement ||
-      el instanceof HTMLButtonElement ||
-      el instanceof HTMLSelectElement
+      el instanceof HTMLButtonElement
     ) {
       window.setTimeout(() => el.focus({ preventScroll: true }), 180);
     }
   };
 
-  const triggerShippingError = (field: ShippingFieldKey, message: string) => {
+  const triggerShippingError = (
+    field:
+      | 'province'
+      | 'method'
+      | 'fullName'
+      | 'dni'
+      | 'phone'
+      | 'postalCodeRaw'
+      | 'city'
+      | 'branch'
+      | 'address',
+    message: string
+  ) => {
     setShippingFieldError({ field, message });
     focusShippingField(field);
   };
 
-  const clearFieldErrorIfMatches = (field?: ShippingFieldKey) => {
+  const clearFieldErrorIfMatches = (
+    field?:
+      | 'province'
+      | 'method'
+      | 'fullName'
+      | 'dni'
+      | 'phone'
+      | 'postalCodeRaw'
+      | 'city'
+      | 'branch'
+      | 'address'
+  ) => {
     setShippingFieldError((prev) => {
       if (!prev) return null;
       if (!field || prev.field === field) return null;
@@ -975,96 +797,51 @@ export function CartDrawer({
     });
   };
 
+  const handleProvinceChange = (province: string) => {
+    clearFieldErrorIfMatches();
+    const nextDefaultMethod = resolveDefaultShippingMethod(
+      shippingRates,
+      province,
+      cartCount,
+      { correoEnabled, andreaniEnabled }
+    );
+    setShippingDetails((prev) => ({
+      ...prev,
+      province,
+      method: nextDefaultMethod,
+      cost: 0,
+      isQuote: false,
+      accepted: false,
+    }));
+  };
+
   const handleSelectMethod = (
     key: ShippingMethodKey,
     cost: number,
     isQuote: boolean
   ) => {
-    clearFieldErrorIfMatches();
-    setShippingLiveNotice(null);
-    setGeoFeedback(null);
-    setShippingDetails((prev) => {
-      const leavingPickup = prev.method === 'retiroVendedor' && key !== 'retiroVendedor';
-      if (key === 'envioZona') {
-        const matchedZone = activeZones.find(
-          (z) => z.id === (prev.shippingZoneId ?? '').trim()
-        );
-        return {
-          ...prev,
-          province: FIXED_SHIPPING_PROVINCE,
-          method: 'envioZona',
-          cost: matchedZone ? matchedZone.cost : 0,
-          isQuote: false,
-          shippingZoneId: matchedZone ? matchedZone.id : '',
-          shippingZoneName: matchedZone ? matchedZone.name : '',
-          city: matchedZone ? matchedZone.name : '',
-          ...(leavingPickup ? { mapsUrl: '', pickupAddress: '' } : {}),
-          accepted: false,
-          acceptedPairCount: undefined,
-        };
-      }
-      if (key === 'retiroVendedor') {
-        return {
-          ...prev,
-          province: FIXED_SHIPPING_PROVINCE,
-          method: 'retiroVendedor',
-          cost: 0,
-          isQuote: false,
-          pickupAddress: effectiveSellerPickup?.address.trim() ?? '',
-          mapsUrl: effectiveSellerPickup?.mapsUrl.trim() ?? '',
-          accepted: false,
-          acceptedPairCount: undefined,
-        };
-      }
-      return {
-        ...prev,
-        province: FIXED_SHIPPING_PROVINCE,
-        method: key,
-        cost: isQuote ? 0 : cost,
-        isQuote,
-        ...(leavingPickup ? { mapsUrl: '', pickupAddress: '' } : {}),
-        accepted: false,
-      };
-    });
-  };
-
-  const handleSelectZone = (zoneId: string) => {
-    clearFieldErrorIfMatches('shippingZoneId');
-    clearFieldErrorIfMatches('city');
-    setShippingLiveNotice(null);
-    const matched = activeZones.find((z) => z.id === zoneId);
+    clearFieldErrorIfMatches('method');
     setShippingDetails((prev) => ({
       ...prev,
-      shippingZoneId: matched ? matched.id : '',
-      shippingZoneName: matched ? matched.name : '',
-      city: matched ? matched.name : '',
-      cost: matched ? matched.cost : 0,
-      isQuote: false,
+      method: key,
+      cost: key === 'coordinar' || isQuote ? 0 : cost,
+      isQuote: key === 'coordinar' ? false : isQuote,
       accepted: false,
     }));
   };
 
   const handleFieldChange = (
     field:
-      | 'firstName'
-      | 'lastName'
       | 'fullName'
       | 'dni'
       | 'phone'
-      | 'street'
-      | 'streetNumber'
-      | 'floorApt'
-      | 'neighborhood'
       | 'postalCodeRaw'
       | 'city'
-      | 'references'
-      | 'mapsUrl'
       | 'address'
       | 'branch',
     value: string
   ) => {
     clearFieldErrorIfMatches(field);
-    if (field === 'mapsUrl') setGeoFeedback(null);
     setShippingDetails((prev) => ({
       ...prev,
       [field]: value,
@@ -1075,211 +852,37 @@ export function CartDrawer({
     }));
   };
 
-  const handleUseMyLocation = () => {
-    setGeoFeedback(null);
-    clearFieldErrorIfMatches('mapsUrl');
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      setGeoFeedback(
-        'Tu navegador no permite obtener la ubicación automática. Podés pegar el enlace de Google Maps manualmente.'
-      );
-      return;
-    }
-    setGeoBusy(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const lat = pos.coords.latitude.toFixed(6);
-        const lng = pos.coords.longitude.toFixed(6);
-        const generatedUrl = `https://www.google.com/maps?q=${lat},${lng}`;
-        setShippingDetails((prev) => ({
-          ...prev,
-          mapsUrl: generatedUrl,
-          accepted: false,
-        }));
-        setGeoFeedback('Ubicación cargada en el enlace de Google Maps.');
-        setGeoBusy(false);
-      },
-      (err) => {
-        const denied = err.code === 1;
-        setGeoFeedback(
-          denied
-            ? 'No pudimos acceder a tu ubicación (permiso rechazado). Podés pegar el enlace de Google Maps manualmente.'
-            : 'No pudimos obtener tu ubicación en este momento. Podés pegar el enlace de Google Maps manualmente.'
-        );
-        setGeoBusy(false);
-      },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
-    );
-  };
-
   const handleAcceptShipping = () => {
     const method = shippingDetails.method;
-    if (!method || method === 'coordinar') {
-      triggerShippingError('method', 'Elegí un método de entrega para continuar.');
+    if (!selectedProvince) {
+      triggerShippingError('province', 'Elegí tu provincia para continuar.');
       return;
     }
-
-    if (method === 'envioZona') {
-      if (!selectedActiveZone) {
-        triggerShippingError(
-          'shippingZoneId',
-          activeZones.length === 0
-            ? 'No hay localidades de envío disponibles por el momento.'
-            : 'Elegí tu localidad de entrega.'
-        );
-        return;
-      }
-      if (!(shippingDetails.firstName ?? '').trim()) {
-        triggerShippingError('firstName', 'Ingresá tu nombre.');
-        return;
-      }
-      if (!(shippingDetails.lastName ?? '').trim()) {
-        triggerShippingError('lastName', 'Ingresá tu apellido.');
-        return;
-      }
-      if (!shippingDetails.dni.trim()) {
-        triggerShippingError('dni', 'Ingresá tu DNI.');
-        return;
-      }
-      if (!shippingDetails.phone.trim()) {
-        triggerShippingError('phone', 'Ingresá tu teléfono.');
-        return;
-      }
-      if (!(shippingDetails.street ?? '').trim()) {
-        triggerShippingError('street', 'Ingresá la calle.');
-        return;
-      }
-      if (!(shippingDetails.streetNumber ?? '').trim()) {
-        triggerShippingError('streetNumber', 'Ingresá el número de calle (o "S/N").');
-        return;
-      }
-      if (!(shippingDetails.neighborhood ?? '').trim()) {
-        triggerShippingError('neighborhood', 'Ingresá el barrio.');
-        return;
-      }
-      if (!hasValidCP) {
-        triggerShippingError(
-          'postalCodeRaw',
-          'Ingresá un código postal válido (4 dígitos o CPA).'
-        );
-        return;
-      }
-      const cleanBuyerMapsUrl = (shippingDetails.mapsUrl ?? '').trim();
-      if (cleanBuyerMapsUrl && !isValidGoogleMapsUrl(cleanBuyerMapsUrl)) {
-        triggerShippingError(
-          'mapsUrl',
-          'El enlace de Google Maps debe ser una URL válida de Google Maps (https).'
-        );
-        return;
-      }
-
-      const payload = buildOrderShippingPayload('envioZona', {
-        ...shippingDetails,
-        province: FIXED_SHIPPING_PROVINCE,
-        shippingZoneId: selectedActiveZone.id,
-        shippingZoneName: selectedActiveZone.name,
-        city: selectedActiveZone.name,
-        mapsUrl: cleanBuyerMapsUrl,
-      });
-      const validationErrors = validateDeliveryDetails('envioZona', payload);
-      if (validationErrors.length > 0) {
-        triggerShippingError('method', validationErrors[0]);
-        return;
-      }
-
-      setShippingFieldError(null);
-      setShippingLiveNotice(null);
-      setShippingDetails((prev) => ({
-        ...prev,
-        province: FIXED_SHIPPING_PROVINCE,
-        shippingZoneId: selectedActiveZone.id,
-        shippingZoneName: selectedActiveZone.name,
-        city: selectedActiveZone.name,
-        postalCode: extractedCP,
-        fullName: payload.fullName ?? '',
-        address: payload.address ?? '',
-        mapsUrl: cleanBuyerMapsUrl,
-        cost: selectedActiveZone.cost,
-        isQuote: false,
-        accepted: true,
-        acceptedPairCount: undefined,
-      }));
-      setShippingSettledOpen(false);
-      setShippingOpen(false);
-      return;
-    }
-
-    if (method === 'retiroVendedor') {
-      if (!isPickupAvailable || !effectiveSellerPickup) {
-        triggerShippingError(
-          'method',
-          'El retiro en punto del vendedor no está disponible en este momento.'
-        );
-        return;
-      }
-      if (!(shippingDetails.firstName ?? '').trim()) {
-        triggerShippingError('firstName', 'Ingresá tu nombre.');
-        return;
-      }
-      if (!(shippingDetails.lastName ?? '').trim()) {
-        triggerShippingError('lastName', 'Ingresá tu apellido.');
-        return;
-      }
-      if (!shippingDetails.dni.trim()) {
-        triggerShippingError('dni', 'Ingresá tu DNI.');
-        return;
-      }
-      if (!shippingDetails.phone.trim()) {
-        triggerShippingError('phone', 'Ingresá tu teléfono.');
-        return;
-      }
-
-      const pickupAddress = effectiveSellerPickup.address.trim();
-      const pickupMapsUrl = effectiveSellerPickup.mapsUrl.trim();
-      const payload = buildOrderShippingPayload('retiroVendedor', {
-        ...shippingDetails,
-        province: FIXED_SHIPPING_PROVINCE,
-        pickupAddress,
-        mapsUrl: pickupMapsUrl,
-      });
-      const validationErrors = validateDeliveryDetails('retiroVendedor', payload);
-      if (validationErrors.length > 0) {
-        triggerShippingError('method', validationErrors[0]);
-        return;
-      }
-
-      setShippingFieldError(null);
-      setShippingLiveNotice(null);
-      setShippingDetails((prev) => ({
-        ...prev,
-        province: FIXED_SHIPPING_PROVINCE,
-        fullName: payload.fullName ?? '',
-        pickupAddress,
-        mapsUrl: pickupMapsUrl,
-        cost: 0,
-        isQuote: false,
-        accepted: true,
-        acceptedPairCount: undefined,
-      }));
-      setShippingSettledOpen(false);
-      setShippingOpen(false);
-      return;
-    }
-
-    // Carrier methods (Correo Argentino / Andreani)
-    const matched = carrierRates.find((r) => r.key === method);
-    if (!matched) {
-      triggerShippingError(
-        'method',
-        cartCount >= 3
-          ? 'Correo Argentino y Andreani están disponibles para 1 o 2 unidades. Elegí otra opción de entrega.'
-          : 'Esta opción no está disponible en este momento.'
-      );
+    if (!method) {
+      triggerShippingError('method', 'Elegí una opción de envío para continuar.');
       return;
     }
     if (!shippingDetails.fullName.trim()) {
       triggerShippingError('fullName', 'Ingresá tu nombre y apellido.');
       return;
     }
+
+    let finalCost = 0;
+    let finalIsQuote = false;
+
+    if (method !== 'coordinar') {
+      const matched = carrierRates.find((r) => r.key === method);
+      if (!matched) {
+        triggerShippingError(
+          'method',
+          'Esta opción no está disponible para tu provincia o cantidad de productos.'
+        );
+        return;
+      }
+      finalIsQuote = matched.price === null;
+      finalCost = matched.price ?? 0;
+    }
+
     if (!shippingDetails.dni.trim()) {
       triggerShippingError('dni', 'Ingresá tu DNI.');
       return;
@@ -1291,7 +894,7 @@ export function CartDrawer({
     if (!hasValidCP) {
       triggerShippingError(
         'postalCodeRaw',
-        'Ingresá un código postal válido (4 dígitos o CPA).'
+        'Ingresá un código postal obligatorio válido (4 dígitos o CPA).'
       );
       return;
     }
@@ -1309,26 +912,15 @@ export function CartDrawer({
       return;
     }
 
-    const payload = buildOrderShippingPayload(method, {
-      ...shippingDetails,
-      province: FIXED_SHIPPING_PROVINCE,
-    });
-    const validationErrors = validateDeliveryDetails(method, payload);
-    if (validationErrors.length > 0) {
-      triggerShippingError('method', validationErrors[0]);
-      return;
-    }
-
     setShippingFieldError(null);
-    setShippingLiveNotice(null);
     setShippingDetails((prev) => ({
       ...prev,
-      province: FIXED_SHIPPING_PROVINCE,
+      province: selectedProvince,
       postalCode: extractedCP,
-      cost: matched.price ?? 0,
-      isQuote: matched.price === null,
+      cost: finalCost,
+      isQuote: finalIsQuote,
       accepted: true,
-      acceptedPairCount: cartCount,
+      acceptedPairCount: method === 'coordinar' ? undefined : cartCount,
     }));
     setShippingSettledOpen(false);
     setShippingOpen(false);
@@ -1358,63 +950,34 @@ export function CartDrawer({
 
   const shippingFormComplete = (() => {
     const method = shippingDetails.method;
-    if (!method || method === 'coordinar') return false;
-    if (method === 'envioZona') {
-      if (!selectedActiveZone || !hasValidCP) return false;
-      const payload = buildOrderShippingPayload('envioZona', {
-        ...shippingDetails,
-        province: FIXED_SHIPPING_PROVINCE,
-        shippingZoneId: selectedActiveZone.id,
-        shippingZoneName: selectedActiveZone.name,
-        city: selectedActiveZone.name,
-      });
-      return validateDeliveryDetails('envioZona', payload).length === 0;
+    if (!selectedProvince || !method || !shippingDetails.fullName.trim()) {
+      return false;
     }
-    if (method === 'retiroVendedor') {
-      if (!isPickupAvailable || !effectiveSellerPickup) return false;
-      const payload = buildOrderShippingPayload('retiroVendedor', {
-        ...shippingDetails,
-        province: FIXED_SHIPPING_PROVINCE,
-        pickupAddress: effectiveSellerPickup.address.trim(),
-        mapsUrl: effectiveSellerPickup.mapsUrl.trim(),
-      });
-      return validateDeliveryDetails('retiroVendedor', payload).length === 0;
+    if (method !== 'coordinar') {
+      const matched = carrierRates.find((r) => r.key === method);
+      if (!matched) return false;
     }
-    const matched = carrierRates.find((r) => r.key === method);
-    if (!matched || !hasValidCP) return false;
-    const payload = buildOrderShippingPayload(method, {
-      ...shippingDetails,
-      province: FIXED_SHIPPING_PROVINCE,
-    });
-    return validateDeliveryDetails(method, payload).length === 0;
+    if (
+      !shippingDetails.dni.trim() ||
+      !shippingDetails.phone.trim() ||
+      !hasValidCP ||
+      !shippingDetails.city.trim()
+    ) {
+      return false;
+    }
+    return isBranchMethod(method)
+      ? Boolean(shippingDetails.branch.trim())
+      : Boolean(shippingDetails.address.trim());
   })();
 
-  const acceptedShippingPayload =
-    shippingDetails.method && shippingDetails.method !== 'coordinar'
-      ? buildOrderShippingPayload(shippingDetails.method, shippingDetails)
-      : null;
-  const acceptedShippingValid = Boolean(
+  const shippingAccepted =
     shippingDetails.accepted &&
-      shippingDetails.method &&
-      shippingDetails.method !== 'coordinar' &&
-      !pairCountChanged &&
-      acceptedShippingPayload &&
-      validateDeliveryDetails(shippingDetails.method, acceptedShippingPayload).length === 0 &&
-      (shippingDetails.method !== 'envioZona' ||
-        !liveZonesLoaded ||
-        Boolean(selectedActiveZone)) &&
-      (shippingDetails.method !== 'retiroVendedor' ||
-        !liveSettingsLoaded ||
-        isPickupAvailable)
-  );
-  const shippingAccepted = acceptedShippingValid;
-  const shippingIsQuote =
-    shippingAccepted &&
-    isCarrierMethod(shippingDetails.method) &&
-    shippingDetails.isQuote === true;
+    shippingDetails.method !== null &&
+    !pairCountChanged;
+  const shippingIsQuote = shippingAccepted && shippingDetails.isQuote === true;
   const shippingCostForTotal =
     shippingAccepted &&
-    shippingDetails.method !== 'retiroVendedor' &&
+    shippingDetails.method !== 'coordinar' &&
     !shippingIsQuote
       ? shippingDetails.cost
       : 0;
@@ -1490,14 +1053,21 @@ export function CartDrawer({
     ? couponEvaluation.reason ?? 'Cupón no aplicable'
     : couponNotice ?? '';
 
-  const fieldLabelClassName =
-    'block text-[11px] font-medium text-[#566057] mb-1 leading-tight';
   const inputClassName =
-    'w-full h-10 px-2.5 sm:px-3 rounded-xl bg-[#F4F5EC] border border-[#161C17]/12 text-[13px] sm:text-sm text-[#161C17] placeholder:text-[#566057]/70 focus:outline-none focus:border-[#161C17]/40 transition-colors';
+    'w-full h-10 px-3 rounded-xl bg-[#F4F5EC] border border-[#161C17]/12 text-sm text-[#161C17] placeholder:text-[#566057]/70 focus:outline-none focus:border-[#161C17]/40 transition-colors';
   const inputErrorClassName =
-    'w-full h-10 px-2.5 sm:px-3 rounded-xl bg-[#F4F5EC] border-2 border-red-600 text-[13px] sm:text-sm text-[#161C17] placeholder:text-[#566057]/70 focus:outline-none focus:border-red-600 transition-colors';
-  const getInputClass = (field: ShippingFieldKey) =>
-    shippingFieldError?.field === field ? inputErrorClassName : inputClassName;
+    'w-full h-10 px-3 rounded-xl bg-[#F4F5EC] border-2 border-red-600 text-sm text-[#161C17] placeholder:text-[#566057]/70 focus:outline-none focus:border-red-600 transition-colors';
+  const getInputClass = (
+    field:
+      | 'province'
+      | 'fullName'
+      | 'dni'
+      | 'phone'
+      | 'postalCodeRaw'
+      | 'city'
+      | 'branch'
+      | 'address'
+  ) => (shippingFieldError?.field === field ? inputErrorClassName : inputClassName);
 
   const isVerifiedSignedIn = Boolean(authUser && authUser.emailVerified);
 
@@ -1517,35 +1087,6 @@ export function CartDrawer({
     }
   };
 
-  const isServerOrConnectionOrderError = (
-    code: string | undefined,
-    message: string,
-    err?: unknown
-  ): boolean => {
-    const normalizedCode = (code ?? '').trim().toLowerCase();
-    const normalizedMsg = message.trim().toLowerCase();
-    if (normalizedCode === 'http-400' && normalizedMsg.includes('nombre requerido')) {
-      return true;
-    }
-    if (/^http-5\d{2}$/.test(normalizedCode)) {
-      return true;
-    }
-    if (err instanceof TypeError) {
-      return true;
-    }
-    if (
-      normalizedCode === 'network-error' ||
-      normalizedMsg.includes('failed to fetch') ||
-      normalizedMsg.includes('networkerror') ||
-      normalizedMsg.includes('load failed') ||
-      normalizedMsg.includes('network request failed') ||
-      normalizedMsg.includes('fetch failed')
-    ) {
-      return true;
-    }
-    return false;
-  };
-
   const handleConfirmAndSendWhatsapp = async () => {
     if (orderSubmitLockRef.current || orderSubmitting) return;
     if (!isVerifiedSignedIn) {
@@ -1557,39 +1098,12 @@ export function CartDrawer({
     }
     if (hasUnavailableItems || cart.length === 0) return;
 
-    const method = shippingDetails.method;
-    if (!shippingDetails.accepted || !method || method === 'coordinar') {
-      triggerShippingNudge();
-      return;
-    }
-    if (method === 'envioZona' && liveZonesLoaded && !selectedActiveZone) {
-      setShippingDetails((prev) => ({ ...prev, accepted: false }));
-      triggerShippingNudge();
-      return;
-    }
-    if (method === 'retiroVendedor' && liveSettingsLoaded && !isPickupAvailable) {
-      setShippingDetails((prev) => ({ ...prev, accepted: false }));
-      triggerShippingNudge();
-      return;
-    }
-    const cleanPayload = buildOrderShippingPayload(method, shippingDetails);
-    const deliveryErrors = validateDeliveryDetails(method, cleanPayload);
-    if (deliveryErrors.length > 0) {
-      setOrderError({ code: 'invalid-shipping', message: deliveryErrors[0] });
-      triggerShippingNudge();
-      return;
-    }
-
     orderSubmitLockRef.current = true;
     setOrderSubmitting(true);
     setOrderError(null);
     try {
       const result = await submitOrder({ shipping: shippingDetails });
       if ('error' in result) {
-        if (isServerOrConnectionOrderError(result.code, result.error) && orderUrl) {
-          window.location.assign(orderUrl);
-          return;
-        }
         setOrderError({
           code: result.code,
           message: result.error,
@@ -1597,100 +1111,37 @@ export function CartDrawer({
         return;
       }
 
-      const authoritativeOrder = result.order;
-      const fallbackLineTotals = cart.map((item) => computeOrderLineTotal(item.price, item.qty));
-      const fallbackTotals = computeOrderTotals({
-        lineTotals: fallbackLineTotals,
-        discountAmount:
-          appliedCoupon && couponEvaluation.valid && couponEvaluation.discountAmount > 0
-            ? couponEvaluation.discountAmount
-            : 0,
-        shippingCost: method === 'retiroVendedor' ? 0 : shippingDetails.cost,
-        isQuote:
-          method === 'envioZona' || method === 'retiroVendedor'
-            ? false
-            : shippingDetails.isQuote === true,
-      });
-      const summarySubtotal = authoritativeOrder?.subtotal ?? fallbackTotals.subtotal;
-      const summaryDiscount = authoritativeOrder?.discountAmount ?? fallbackTotals.discountAmount;
+      const summarySubtotal = cart.reduce(
+        (acc, item) => acc + Math.round(item.price) * item.qty,
+        0
+      );
+      const summaryDiscount =
+        appliedCoupon && couponEvaluation.valid && couponEvaluation.discountAmount > 0
+          ? Math.min(summarySubtotal, Math.round(couponEvaluation.discountAmount))
+          : 0;
       const summaryCouponCode =
-        authoritativeOrder?.couponCode ??
-        (summaryDiscount > 0 && appliedCoupon ? appliedCoupon.code : '');
-      const summaryShippingMethod =
-        (authoritativeOrder?.shippingMethod as ShippingMethodKey | undefined) ?? method;
-      const summaryIsQuote = authoritativeOrder
-        ? authoritativeOrder.isQuote
-        : summaryShippingMethod === 'envioZona' || summaryShippingMethod === 'retiroVendedor'
-          ? false
-          : shippingDetails.isQuote === true;
-      const summaryShippingCost = authoritativeOrder
-        ? authoritativeOrder.shippingCost
-        : fallbackTotals.shippingCost;
-      const summaryTotal = authoritativeOrder?.total ?? fallbackTotals.total;
-      const summaryItems = authoritativeOrder
-        ? authoritativeOrder.items.map((item, idx) => ({
-            key: `${item.productId}__${item.size}__${idx}`,
-            name: item.name,
-            size: item.size,
-            qty: item.qty,
-            lineTotal: item.lineTotal,
-          }))
-        : cart.map((item, idx) => ({
-            key: item.key,
-            name: item.name,
-            size: item.size,
-            qty: item.qty,
-            lineTotal: fallbackLineTotals[idx],
-          }));
+        summaryDiscount > 0 && appliedCoupon ? appliedCoupon.code : '';
+      const summaryIsQuote = shippingDetails.isQuote === true;
+      const summaryShippingCost = summaryIsQuote
+        ? 0
+        : Math.max(0, Math.round(shippingDetails.cost));
+      const summaryTotal = Math.max(
+        0,
+        summarySubtotal - summaryDiscount + summaryShippingCost
+      );
+      const summaryItems = cart.map((item) => ({
+        key: item.key,
+        name: item.name,
+        size: item.size,
+        qty: item.qty,
+        lineTotal: Math.round(item.price) * item.qty,
+      }));
 
-      const finalPayload =
-        authoritativeOrder?.shipping ??
-        buildOrderShippingPayload(summaryShippingMethod, shippingDetails);
-      const finalUrl = authoritativeOrder
-        ? buildWhatsappUrl(
-            whatsappNumber,
-            buildOrderWhatsappMessage({
-              orderId: result.orderId,
-              items: authoritativeOrder.items.map((item) => ({
-                name: item.name,
-                size: item.size,
-                qty: item.qty,
-                price: item.unitPrice,
-                discountPercent: item.discountPercent,
-              })),
-              subtotal: summarySubtotal,
-              coupon:
-                summaryDiscount > 0 && summaryCouponCode
-                  ? { code: summaryCouponCode, discountAmount: summaryDiscount }
-                  : null,
-              shipping: {
-                method: summaryShippingMethod,
-                cost: summaryShippingCost,
-                isQuote: summaryIsQuote,
-                postalCode: finalPayload.postalCode ?? '',
-                fullName: finalPayload.fullName ?? '',
-                dni: finalPayload.dni ?? '',
-                phone: finalPayload.phone ?? '',
-                province: finalPayload.province ?? FIXED_SHIPPING_PROVINCE,
-                city: finalPayload.city ?? '',
-                address: finalPayload.address ?? '',
-                branch: finalPayload.branch ?? '',
-                firstName: finalPayload.firstName ?? '',
-                lastName: finalPayload.lastName ?? '',
-                street: finalPayload.street ?? '',
-                streetNumber: finalPayload.streetNumber ?? '',
-                floorApt: finalPayload.floorApt ?? '',
-                neighborhood: finalPayload.neighborhood ?? '',
-                references: finalPayload.references ?? '',
-                shippingZoneId: finalPayload.shippingZoneId ?? '',
-                shippingZoneName: finalPayload.shippingZoneName ?? '',
-                mapsUrl: finalPayload.mapsUrl ?? '',
-                pickupAddress: finalPayload.pickupAddress ?? '',
-              },
-            })
-          )
-        : buildOrderWhatsappUrl(whatsappNumber, shippingDetails, result.orderId);
-
+      const finalUrl = buildOrderWhatsappUrl(
+        whatsappNumber,
+        shippingDetails,
+        result.orderId
+      );
       setConfirmedOrder({
         orderId: result.orderId,
         whatsappUrl: finalUrl,
@@ -1698,16 +1149,12 @@ export function CartDrawer({
         subtotal: summarySubtotal,
         discountAmount: summaryDiscount,
         couponCode: summaryCouponCode,
-        shippingMethod: summaryShippingMethod,
+        shippingMethod: shippingDetails.method,
         shippingCost: summaryShippingCost,
         isQuote: summaryIsQuote,
-        shipping: finalPayload,
         total: summaryTotal,
       });
       clearCart();
-      if (finalUrl) {
-        window.location.assign(finalUrl);
-      }
     } catch (err) {
       const code =
         typeof err === 'object' && err !== null && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
@@ -1717,10 +1164,6 @@ export function CartDrawer({
         err instanceof Error && err.message
           ? err.message
           : 'Ocurrió un error al registrar tu pedido. Tu carrito se conservó.';
-      if (isServerOrConnectionOrderError(code, message, err) && orderUrl) {
-        window.location.assign(orderUrl);
-        return;
-      }
       setOrderError({ code, message });
     } finally {
       orderSubmitLockRef.current = false;
@@ -1788,9 +1231,11 @@ export function CartDrawer({
                       {SHIPPING_METHOD_LABELS[confirmedOrder.shippingMethod]}
                     </span>
                     <span className="tabular-nums shrink-0 text-[#161C17]">
-                      {confirmedOrder.isQuote
-                        ? 'A cotizar'
-                        : formatARS(confirmedOrder.shippingCost)}
+                      {confirmedOrder.shippingMethod === 'coordinar'
+                        ? 'A convenir'
+                        : confirmedOrder.isQuote
+                          ? 'A cotizar'
+                          : formatARS(confirmedOrder.shippingCost)}
                     </span>
                   </div>
                 )}
@@ -1799,100 +1244,6 @@ export function CartDrawer({
                   <span className="tabular-nums">{formatARS(confirmedOrder.total)}</span>
                 </div>
               </div>
-              {confirmedOrder.shipping && confirmedOrder.shippingMethod && (
-                <div className="pt-2.5 border-t border-[#161C17]/8 text-xs text-[#39423A] space-y-1">
-                  <p className="font-semibold text-[#161C17]">
-                    {confirmedOrder.shippingMethod === 'retiroVendedor'
-                      ? 'Datos de retiro'
-                      : 'Datos de entrega'}
-                  </p>
-                  {confirmedOrder.shipping.fullName && (
-                    <p>{confirmedOrder.shipping.fullName}</p>
-                  )}
-                  {(confirmedOrder.shipping.dni || confirmedOrder.shipping.phone) && (
-                    <p className="text-[#566057] tabular-nums">
-                      {[
-                        confirmedOrder.shipping.dni ? `DNI ${confirmedOrder.shipping.dni}` : '',
-                        confirmedOrder.shipping.phone ? `Tel ${confirmedOrder.shipping.phone}` : '',
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </p>
-                  )}
-                  {confirmedOrder.shippingMethod === 'retiroVendedor' ? (
-                    <>
-                      {confirmedOrder.shipping.pickupAddress && (
-                        <p className="text-[#566057]">
-                          Punto de retiro: {confirmedOrder.shipping.pickupAddress}
-                        </p>
-                      )}
-                    </>
-                  ) : confirmedOrder.shippingMethod === 'envioZona' ? (
-                    <>
-                      <p className="text-[#566057]">
-                        {[
-                          [confirmedOrder.shipping.street, confirmedOrder.shipping.streetNumber]
-                            .filter(Boolean)
-                            .join(' '),
-                          confirmedOrder.shipping.floorApt,
-                          confirmedOrder.shipping.neighborhood
-                            ? `Barrio ${confirmedOrder.shipping.neighborhood}`
-                            : '',
-                        ]
-                          .filter(Boolean)
-                          .join(', ') || confirmedOrder.shipping.address}
-                      </p>
-                      <p className="text-[#566057]">
-                        {[
-                          confirmedOrder.shipping.shippingZoneName || confirmedOrder.shipping.city,
-                          confirmedOrder.shipping.postalCode
-                            ? `CP ${confirmedOrder.shipping.postalCode}`
-                            : '',
-                          confirmedOrder.shipping.province,
-                        ]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </p>
-                      {confirmedOrder.shipping.references && (
-                        <p className="text-[#566057]">
-                          Ref.: {confirmedOrder.shipping.references}
-                        </p>
-                      )}
-                    </>
-                  ) : (
-                    <>
-                      <p className="text-[#566057]">
-                        {confirmedOrder.shipping.branch
-                          ? `Sucursal: ${confirmedOrder.shipping.branch}`
-                          : confirmedOrder.shipping.address}
-                      </p>
-                      <p className="text-[#566057]">
-                        {[
-                          confirmedOrder.shipping.city,
-                          confirmedOrder.shipping.postalCode
-                            ? `CP ${confirmedOrder.shipping.postalCode}`
-                            : '',
-                          confirmedOrder.shipping.province,
-                        ]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </p>
-                    </>
-                  )}
-                  {confirmedOrder.shipping.mapsUrl &&
-                    isValidGoogleMapsUrl(confirmedOrder.shipping.mapsUrl) && (
-                      <a
-                        href={confirmedOrder.shipping.mapsUrl.trim()}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 pt-0.5 text-[11px] font-semibold text-[#161C17] underline underline-offset-2"
-                      >
-                        <ExternalLink className="w-3 h-3" />
-                        <span>Ver en Google Maps</span>
-                      </a>
-                    )}
-                </div>
-              )}
             </div>
           </div>
 
@@ -2066,7 +1417,7 @@ export function CartDrawer({
             })}
           </div>
 
-          <div className="bg-[#F4F5EC] border-t border-[#161C17]/10 p-3 sm:p-4 space-y-3">
+          <div className="bg-[#F4F5EC] border-t border-[#161C17]/10 p-4 space-y-3">
             {/* Shipping accordion above Total */}
             <motion.div
               ref={shippingCardRef}
@@ -2090,30 +1441,30 @@ export function CartDrawer({
                   });
                 }}
                 aria-expanded={shippingOpen}
-                className={`w-full px-3 sm:px-4 py-3 flex items-center justify-between gap-1.5 sm:gap-2 text-left transition-colors ${
+                className={`w-full px-4 py-3 flex items-center justify-between gap-2 text-left transition-colors ${
                   shippingAccepted
                     ? 'hover:bg-[#161C17]/[0.03]'
                     : 'bg-[#FEF3C7]/70 hover:bg-[#FEF3C7]'
                 } ${shippingOpen ? 'rounded-t-[14px]' : 'rounded-[14px]'}`}
               >
-                <span className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+                <span className="flex items-center gap-2 min-w-0">
                   <Truck
                     className={`w-4 h-4 shrink-0 ${
                       shippingAccepted ? 'text-[#161C17]' : 'text-[#B45309]'
                     }`}
                   />
-                  <span className="text-[13px] sm:text-sm font-bold text-[#161C17] whitespace-nowrap">
+                  <span className="text-sm font-bold text-[#161C17] truncate">
                     Detalles del envío
                   </span>
                 </span>
-                <span className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                <span className="flex items-center gap-2 shrink-0">
                   {shippingAccepted && !shippingOpen ? (
                     <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
                       <Check className="w-3.5 h-3.5" />
                       Listo
                     </span>
                   ) : !shippingAccepted ? (
-                    <span className="inline-flex items-center px-1.5 sm:px-2 py-0.5 rounded-full bg-[#D97706] text-white text-[10px] sm:text-[11px] font-bold whitespace-nowrap">
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#D97706] text-white text-[11px] font-bold whitespace-nowrap">
                       {pairCountChanged ? 'Revisá y aceptá' : 'Falta completar'}
                     </span>
                   ) : null}
@@ -2131,60 +1482,38 @@ export function CartDrawer({
 
               {shippingAccepted && !shippingOpen && shippingDetails.method && (
                 <div className="px-4 pb-3 pt-0.5 border-t border-[#161C17]/8 text-xs text-[#39423A] space-y-1">
-                  <div className="flex items-center justify-between gap-2 pt-2">
-                    <span className="font-semibold text-[#161C17] truncate">
-                      {shippingDetails.method === 'envioZona' && shippingDetails.shippingZoneName
-                        ? `${SHIPPING_METHOD_LABELS.envioZona} (${shippingDetails.shippingZoneName})`
-                        : SHIPPING_METHOD_LABELS[shippingDetails.method]}
-                    </span>
-                    <span className="font-bold tabular-nums text-[#161C17] shrink-0">
-                      {shippingIsQuote
-                        ? 'a cotizar'
-                        : shippingDetails.method === 'retiroVendedor'
-                          ? formatARS(0)
+                  {shippingDetails.method === 'coordinar' ? (
+                    <div className="pt-2 space-y-0.5">
+                      <p className="font-semibold text-[#161C17] truncate">
+                        {SHIPPING_METHOD_LABELS.coordinar}
+                      </p>
+                      <p className="text-[#566057]">Acordás el envío por WhatsApp</p>
+                    </div>
+                  ) : (
+                    <div className="flex items-center justify-between gap-2 pt-2">
+                      <span className="font-semibold text-[#161C17] truncate">
+                        {SHIPPING_METHOD_LABELS[shippingDetails.method]}
+                      </span>
+                      <span className="font-bold tabular-nums text-[#161C17] shrink-0">
+                        {shippingIsQuote
+                          ? 'a cotizar'
                           : formatARS(shippingDetails.cost)}
-                    </span>
-                  </div>
+                      </span>
+                    </div>
+                  )}
                   <p className="text-[#566057] truncate">
-                    {shippingDetails.fullName} · {FIXED_SHIPPING_PROVINCE}
-                    {shippingDetails.method !== 'retiroVendedor' && shippingDetails.postalCode
+                    {shippingDetails.fullName}
+                    {shippingDetails.province ? ` · ${shippingDetails.province}` : ''}
+                    {shippingDetails.postalCode
                       ? ` · CP ${shippingDetails.postalCode}`
                       : ''}
                   </p>
-                  {shippingDetails.method === 'retiroVendedor' ? (
-                    <div className="space-y-0.5">
-                      {(shippingDetails.pickupAddress || effectiveSellerPickup?.address) && (
-                        <p className="text-[#566057] truncate">
-                          {shippingDetails.pickupAddress || effectiveSellerPickup?.address}
-                        </p>
-                      )}
-                      {(() => {
-                        const pickupUrl = (
-                          shippingDetails.mapsUrl ||
-                          effectiveSellerPickup?.mapsUrl ||
-                          ''
-                        ).trim();
-                        return isValidGoogleMapsUrl(pickupUrl) ? (
-                          <a
-                            href={pickupUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#161C17] underline underline-offset-2"
-                          >
-                            <ExternalLink className="w-3 h-3" />
-                            <span>Ver en Google Maps</span>
-                          </a>
-                        ) : null;
-                      })()}
-                    </div>
-                  ) : (
-                    <p className="text-[#566057] truncate">
-                      {isBranchMethod(shippingDetails.method)
-                        ? `Sucursal: ${shippingDetails.branch}`
-                        : shippingDetails.address}
-                      {shippingDetails.city ? ` · ${shippingDetails.city}` : ''}
-                    </p>
-                  )}
+                  <p className="text-[#566057] truncate">
+                    {isBranchMethod(shippingDetails.method)
+                      ? `Sucursal: ${shippingDetails.branch}`
+                      : shippingDetails.address}
+                    {shippingDetails.city ? ` · ${shippingDetails.city}` : ''}
+                  </p>
                   {(shippingDetails.dni || shippingDetails.phone) && (
                     <p className="text-[#566057] truncate">
                       {shippingDetails.dni ? `DNI ${shippingDetails.dni}` : ''}
@@ -2238,32 +1567,52 @@ export function CartDrawer({
                       shippingOpen && shippingSettledOpen ? 'overflow-visible' : 'overflow-hidden'
                     }`}
                   >
-                    <div className="p-3 sm:p-4 space-y-4 bg-[#FBFBF7] rounded-b-[14px]">
+                    <div className="p-4 space-y-3 bg-[#FBFBF7]">
                       <div className="space-y-1">
                         <span className="block text-xs font-semibold text-[#161C17]">
                           Provincia
                         </span>
-                        <input
+                        <button
+                          ref={provinceBtnRef}
                           id="cart-shipping-province"
-                          type="text"
-                          readOnly
-                          value={FIXED_SHIPPING_PROVINCE}
-                          aria-label="Provincia"
-                          className="w-full h-10 px-2.5 sm:px-3 rounded-xl bg-[#161C17]/5 border border-[#161C17]/10 text-[13px] sm:text-sm font-medium text-[#161C17] cursor-default focus:outline-none"
-                        />
-                        {cartCount >= 3 && (effectiveCorreoEnabled || effectiveAndreaniEnabled) && (
-                          <p className="text-[11px] text-amber-700">
-                            Correo Argentino y Andreani están disponibles para 1 o 2 unidades. Elegí otra opción de entrega.
+                          type="button"
+                          onClick={() => setProvinceSheetOpen(true)}
+                          aria-haspopup="dialog"
+                          aria-expanded={provinceSheetOpen}
+                          className={`${getInputClass('province')} flex items-center justify-between gap-2 text-left`}
+                        >
+                          <span
+                            className={
+                              selectedProvince
+                                ? 'text-[#161C17] truncate'
+                                : 'text-[#566057]/75 truncate'
+                            }
+                          >
+                            {selectedProvince || 'Elegí tu provincia'}
+                          </span>
+                          <ChevronDown className="w-4 h-4 text-[#566057] shrink-0" />
+                        </button>
+                        {shippingFieldError?.field === 'province' && (
+                          <p className="text-[11px] font-medium text-red-700">
+                            {shippingFieldError.message}
                           </p>
                         )}
+                        {selectedProvince === 'Otra' && (correoEnabled || andreaniEnabled) && (
+                          <p className="text-[11px] text-amber-700">
+                            Para esta provincia solo está disponible envío a coordinar.
+                          </p>
+                        )}
+                        {selectedProvince &&
+                          selectedProvince !== 'Otra' &&
+                          cartCount >= 3 &&
+                          (correoEnabled || andreaniEnabled) && (
+                            <p className="text-[11px] text-amber-700">
+                              Para 3 unidades o más ({cartCount} en tu carrito) solo está disponible envío a coordinar.
+                            </p>
+                          )}
                         {pairCountChanged && (
                           <p className="text-[11px] text-amber-700">
                             Cambió la cantidad ({cartCount}). Revisá el costo y aceptá de nuevo.
-                          </p>
-                        )}
-                        {shippingLiveNotice && (
-                          <p className="text-[11px] font-medium text-amber-700">
-                            {shippingLiveNotice}
                           </p>
                         )}
                       </div>
@@ -2285,617 +1634,84 @@ export function CartDrawer({
                             {cartCount} {cartCount === 1 ? 'unidad' : 'unidades'}
                           </span>
                         </div>
-                        {availableOptions.length === 0 ? (
-                          <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-3 text-xs text-amber-800">
-                            No hay opciones de entrega disponibles por el momento
-                          </div>
-                        ) : (
-                          <div className="space-y-1.5">
-                            {availableOptions.map((option) => {
-                              const selected = shippingDetails.method === option.key;
-                              return (
-                                <button
-                                  key={option.key}
-                                  type="button"
-                                  role="radio"
-                                  aria-checked={selected}
-                                  onClick={() =>
-                                    handleSelectMethod(option.key, option.cost, option.isQuote)
-                                  }
-                                  className={`w-full px-3 py-2.5 rounded-xl border text-left flex items-center justify-between gap-2.5 transition-colors ${
-                                    selected
-                                      ? 'bg-[#161C17] border-[#161C17] text-[#FBFBF7]'
-                                      : 'bg-[#F4F5EC] border-[#161C17]/12 text-[#161C17] hover:border-[#161C17]/30'
-                                  }`}
-                                >
-                                  <span className="flex items-center gap-2.5 min-w-0">
-                                    <span
-                                      className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
-                                        selected
-                                          ? 'border-[#FBFBF7]'
-                                          : 'border-[#161C17]/35'
-                                      }`}
-                                    >
-                                      {selected && (
-                                        <span className="w-2 h-2 rounded-full bg-[#FBFBF7]" />
-                                      )}
-                                    </span>
-                                    <span className="min-w-0">
-                                      <span className="block text-xs font-semibold leading-tight">
-                                        {option.label}
-                                      </span>
-                                      {option.sublabel && (
-                                        <span
-                                          className={`block text-[11px] truncate ${
-                                            selected ? 'text-[#FBFBF7]/75' : 'text-[#566057]'
-                                          }`}
-                                        >
-                                          {option.sublabel}
-                                        </span>
-                                      )}
-                                    </span>
+                        <div className="space-y-1.5">
+                          {availableOptions.map((option) => {
+                            const selected = shippingDetails.method === option.key;
+                            return (
+                              <button
+                                key={option.key}
+                                type="button"
+                                role="radio"
+                                aria-checked={selected}
+                                onClick={() =>
+                                  handleSelectMethod(option.key, option.cost, option.isQuote)
+                                }
+                                className={`w-full px-3 py-2.5 rounded-xl border text-left flex items-center justify-between gap-2.5 transition-colors ${
+                                  selected
+                                    ? 'bg-[#161C17] border-[#161C17] text-[#FBFBF7]'
+                                    : 'bg-[#F4F5EC] border-[#161C17]/12 text-[#161C17] hover:border-[#161C17]/30'
+                                }`}
+                              >
+                                <span className="flex items-center gap-2.5 min-w-0">
+                                  <span
+                                    className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                                      selected
+                                        ? 'border-[#FBFBF7]'
+                                        : 'border-[#161C17]/35'
+                                    }`}
+                                  >
+                                    {selected && (
+                                      <span className="w-2 h-2 rounded-full bg-[#FBFBF7]" />
+                                    )}
                                   </span>
-                                  {option.priceLabel && (
-                                    <span className="text-xs font-bold tabular-nums shrink-0">
-                                      {option.priceLabel}
+                                  <span className="min-w-0">
+                                    <span className="block text-xs font-semibold leading-tight">
+                                      {option.label}
                                     </span>
-                                  )}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        )}
+                                    {option.sublabel && (
+                                      <span
+                                        className={`block text-[11px] ${
+                                          selected ? 'text-[#FBFBF7]/75' : 'text-[#566057]'
+                                        }`}
+                                      >
+                                        {option.sublabel}
+                                      </span>
+                                    )}
+                                  </span>
+                                </span>
+                                {option.priceLabel && (
+                                  <span className="text-xs font-bold tabular-nums shrink-0">
+                                    {option.priceLabel}
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
                         {shippingFieldError?.field === 'method' && (
                           <p className="text-[11px] font-medium text-red-700">
                             {shippingFieldError.message}
                           </p>
                         )}
-                        {isCarrierMethod(shippingDetails.method) && carrierRates.length > 0 && (
+                        {shippingDetails.method !== 'coordinar' && carrierRates.length > 0 && (
                           <p className="text-[11px] text-[#566057]">
                             Costo de envío estimado, se confirma por WhatsApp
                           </p>
                         )}
                       </div>
 
-                      {shippingDetails.method === 'envioZona' && (
-                        <div className="space-y-3 pt-1">
-                          <p className="text-xs font-semibold text-[#161C17]">
-                            Datos de entrega
-                          </p>
-
-                          <div>
-                            <label
-                              htmlFor="cart-shipping-zone"
-                              className={fieldLabelClassName}
-                            >
-                              Localidad / zona de envío
-                            </label>
-                            {!liveZonesLoaded ? (
-                              <div className="h-10 px-3 rounded-xl bg-[#F4F5EC] border border-[#161C17]/12 flex items-center gap-2 text-xs text-[#566057]">
-                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                <span>Cargando localidades...</span>
-                              </div>
-                            ) : activeZones.length === 0 ? (
-                              <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs text-amber-800">
-                                No hay localidades de envío disponibles por el momento
-                              </div>
-                            ) : (
-                              <button
-                                ref={zoneSelectRef}
-                                id="cart-shipping-zone"
-                                type="button"
-                                onClick={() => setZoneSheetOpen(true)}
-                                aria-haspopup="dialog"
-                                aria-expanded={zoneSheetOpen}
-                                aria-invalid={shippingFieldError?.field === 'shippingZoneId'}
-                                className={`${getInputClass('shippingZoneId')} flex items-center justify-between gap-2 text-left`}
-                              >
-                                <span
-                                  className={
-                                    selectedActiveZone
-                                      ? 'text-[#161C17] min-w-0'
-                                      : 'text-[#566057]/70 min-w-0'
-                                  }
-                                >
-                                  {selectedActiveZone
-                                    ? selectedActiveZone.name
-                                    : 'Elegí tu localidad'}
-                                </span>
-                                <ChevronDown className="w-4 h-4 text-[#566057] shrink-0" />
-                              </button>
-                            )}
-                            {shippingFieldError?.field === 'shippingZoneId' && (
-                              <p className="text-[11px] font-medium text-red-700 mt-1">
-                                {shippingFieldError.message}
-                              </p>
-                            )}
-                          </div>
-
-                          <div className="grid grid-cols-2 gap-2.5 items-start">
-                            <div className="min-w-0">
-                              <label
-                                htmlFor="cart-shipping-first-name"
-                                className={fieldLabelClassName}
-                              >
-                                Nombre
-                              </label>
-                              <input
-                                ref={firstNameInputRef}
-                                id="cart-shipping-first-name"
-                                type="text"
-                                maxLength={120}
-                                value={shippingDetails.firstName ?? ''}
-                                onChange={(e) => handleFieldChange('firstName', e.target.value)}
-                                placeholder="Ej: Juan"
-                                aria-invalid={shippingFieldError?.field === 'firstName'}
-                                className={getInputClass('firstName')}
-                              />
-                              {shippingFieldError?.field === 'firstName' && (
-                                <p className="text-[11px] font-medium text-red-700 mt-1">
-                                  {shippingFieldError.message}
-                                </p>
-                              )}
-                            </div>
-                            <div className="min-w-0">
-                              <label
-                                htmlFor="cart-shipping-last-name"
-                                className={fieldLabelClassName}
-                              >
-                                Apellido
-                              </label>
-                              <input
-                                ref={lastNameInputRef}
-                                id="cart-shipping-last-name"
-                                type="text"
-                                maxLength={120}
-                                value={shippingDetails.lastName ?? ''}
-                                onChange={(e) => handleFieldChange('lastName', e.target.value)}
-                                placeholder="Ej: Pérez"
-                                aria-invalid={shippingFieldError?.field === 'lastName'}
-                                className={getInputClass('lastName')}
-                              />
-                              {shippingFieldError?.field === 'lastName' && (
-                                <p className="text-[11px] font-medium text-red-700 mt-1">
-                                  {shippingFieldError.message}
-                                </p>
-                              )}
-                            </div>
-                          </div>
-
-                          <div className="grid grid-cols-2 gap-2.5 items-start">
-                            <div className="min-w-0">
-                              <label
-                                htmlFor="cart-shipping-dni"
-                                className={fieldLabelClassName}
-                              >
-                                DNI
-                              </label>
-                              <input
-                                ref={dniInputRef}
-                                id="cart-shipping-dni"
-                                type="text"
-                                inputMode="numeric"
-                                maxLength={24}
-                                value={shippingDetails.dni}
-                                onChange={(e) => handleFieldChange('dni', e.target.value)}
-                                placeholder="Sin puntos"
-                                aria-invalid={shippingFieldError?.field === 'dni'}
-                                className={getInputClass('dni')}
-                              />
-                              {shippingFieldError?.field === 'dni' && (
-                                <p className="text-[11px] font-medium text-red-700 mt-1">
-                                  {shippingFieldError.message}
-                                </p>
-                              )}
-                            </div>
-                            <div className="min-w-0">
-                              <label
-                                htmlFor="cart-shipping-phone"
-                                className={fieldLabelClassName}
-                              >
-                                Teléfono
-                              </label>
-                              <input
-                                ref={phoneInputRef}
-                                id="cart-shipping-phone"
-                                type="tel"
-                                maxLength={40}
-                                value={shippingDetails.phone}
-                                onChange={(e) => handleFieldChange('phone', e.target.value)}
-                                placeholder="3764123456"
-                                aria-invalid={shippingFieldError?.field === 'phone'}
-                                className={getInputClass('phone')}
-                              />
-                              {shippingFieldError?.field === 'phone' && (
-                                <p className="text-[11px] font-medium text-red-700 mt-1">
-                                  {shippingFieldError.message}
-                                </p>
-                              )}
-                            </div>
-                          </div>
-
-                          <div>
-                            <label
-                              htmlFor="cart-shipping-street"
-                              className={fieldLabelClassName}
-                            >
-                              Calle
-                            </label>
-                            <input
-                              ref={streetInputRef}
-                              id="cart-shipping-street"
-                              type="text"
-                              maxLength={120}
-                              value={shippingDetails.street ?? ''}
-                              onChange={(e) => handleFieldChange('street', e.target.value)}
-                              placeholder="Ej: Av. Mitre"
-                              aria-invalid={shippingFieldError?.field === 'street'}
-                              className={getInputClass('street')}
-                            />
-                            {shippingFieldError?.field === 'street' && (
-                              <p className="text-[11px] font-medium text-red-700 mt-1">
-                                {shippingFieldError.message}
-                              </p>
-                            )}
-                          </div>
-
-                          <div className="grid grid-cols-2 gap-2.5 items-start">
-                            <div className="min-w-0">
-                              <label
-                                htmlFor="cart-shipping-street-number"
-                                className={fieldLabelClassName}
-                              >
-                                Número
-                              </label>
-                              <input
-                                ref={streetNumberInputRef}
-                                id="cart-shipping-street-number"
-                                type="text"
-                                maxLength={120}
-                                value={shippingDetails.streetNumber ?? ''}
-                                onChange={(e) =>
-                                  handleFieldChange('streetNumber', e.target.value)
-                                }
-                                placeholder="Ej: 1234"
-                                aria-invalid={shippingFieldError?.field === 'streetNumber'}
-                                className={getInputClass('streetNumber')}
-                              />
-                              {shippingFieldError?.field === 'streetNumber' && (
-                                <p className="text-[11px] font-medium text-red-700 mt-1">
-                                  {shippingFieldError.message}
-                                </p>
-                              )}
-                            </div>
-                            <div className="min-w-0">
-                              <label
-                                htmlFor="cart-shipping-floor-apt"
-                                className={fieldLabelClassName}
-                              >
-                                Piso / Depto
-                              </label>
-                              <input
-                                ref={floorAptInputRef}
-                                id="cart-shipping-floor-apt"
-                                type="text"
-                                maxLength={120}
-                                value={shippingDetails.floorApt ?? ''}
-                                onChange={(e) => handleFieldChange('floorApt', e.target.value)}
-                                placeholder="Opcional"
-                                className={getInputClass('floorApt')}
-                              />
-                            </div>
-                          </div>
-
-                          <div>
-                            <label
-                              htmlFor="cart-shipping-neighborhood"
-                              className={fieldLabelClassName}
-                            >
-                              Barrio
-                            </label>
-                            <input
-                              ref={neighborhoodInputRef}
-                              id="cart-shipping-neighborhood"
-                              type="text"
-                              maxLength={120}
-                              value={shippingDetails.neighborhood ?? ''}
-                              onChange={(e) =>
-                                handleFieldChange('neighborhood', e.target.value)
-                              }
-                              placeholder="Ej: Centro"
-                              aria-invalid={shippingFieldError?.field === 'neighborhood'}
-                              className={getInputClass('neighborhood')}
-                            />
-                            {shippingFieldError?.field === 'neighborhood' && (
-                              <p className="text-[11px] font-medium text-red-700 mt-1">
-                                {shippingFieldError.message}
-                              </p>
-                            )}
-                          </div>
-
-                          <div className="grid grid-cols-2 gap-2.5 items-start">
-                            <div className="min-w-0">
-                              <label
-                                htmlFor="cart-shipping-city"
-                                className={fieldLabelClassName}
-                              >
-                                Localidad
-                              </label>
-                              <div
-                                id="cart-shipping-city"
-                                role="textbox"
-                                aria-readonly="true"
-                                aria-label="Localidad"
-                                className={`w-full min-h-10 px-2.5 sm:px-3 py-1.5 rounded-xl bg-[#161C17]/5 border border-[#161C17]/10 text-[13px] sm:text-sm leading-tight flex items-center cursor-default ${
-                                  selectedActiveZone?.name
-                                    ? 'text-[#161C17]'
-                                    : 'text-[#566057]/60'
-                                }`}
-                              >
-                                <span className="break-words min-w-0">
-                                  {selectedActiveZone?.name || 'Elegí arriba'}
-                                </span>
-                              </div>
-                            </div>
-                            <div className="min-w-0">
-                              <label
-                                htmlFor="cart-shipping-postal-code"
-                                className={fieldLabelClassName}
-                              >
-                                Código postal
-                              </label>
-                              <input
-                                ref={postalCodeInputRef}
-                                id="cart-shipping-postal-code"
-                                type="text"
-                                value={shippingDetails.postalCodeRaw}
-                                onChange={(e) =>
-                                  handleFieldChange('postalCodeRaw', e.target.value)
-                                }
-                                placeholder="Ej: 3300"
-                                maxLength={12}
-                                aria-invalid={shippingFieldError?.field === 'postalCodeRaw'}
-                                className={getInputClass('postalCodeRaw')}
-                              />
-                              {shippingFieldError?.field === 'postalCodeRaw' ? (
-                                <p className="text-[11px] font-medium text-red-700 mt-1">
-                                  {shippingFieldError.message}
-                                </p>
-                              ) : (
-                                hasRawCP &&
-                                !hasValidCP && (
-                                  <p className="text-[11px] text-[#566057] mt-1">
-                                    4 dígitos o CPA.
-                                  </p>
-                                )
-                              )}
-                            </div>
-                          </div>
-
-                          <div>
-                            <label
-                              htmlFor="cart-shipping-references"
-                              className={fieldLabelClassName}
-                            >
-                              Referencias
-                            </label>
-                            <input
-                              ref={referencesInputRef}
-                              id="cart-shipping-references"
-                              type="text"
-                              maxLength={200}
-                              value={shippingDetails.references ?? ''}
-                              onChange={(e) => handleFieldChange('references', e.target.value)}
-                              placeholder="Opcional"
-                              className={getInputClass('references')}
-                            />
-                          </div>
-
-                          <div className="space-y-2 pt-1">
-                            <label
-                              htmlFor="cart-shipping-maps-url"
-                              className="block text-[11px] font-medium text-[#566057] leading-tight whitespace-nowrap"
-                            >
-                              Tu ubicación en Google Maps (opcional)
-                            </label>
-                            <input
-                              ref={mapsUrlInputRef}
-                              id="cart-shipping-maps-url"
-                              type="url"
-                              maxLength={1000}
-                              value={shippingDetails.mapsUrl ?? ''}
-                              onChange={(e) => handleFieldChange('mapsUrl', e.target.value)}
-                              placeholder="Pegá el link de Google Maps"
-                              aria-invalid={shippingFieldError?.field === 'mapsUrl'}
-                              className={getInputClass('mapsUrl')}
-                            />
-                            <div className="grid grid-cols-2 gap-2">
-                              <button
-                                type="button"
-                                disabled={geoBusy}
-                                onClick={handleUseMyLocation}
-                                className="w-full h-10 px-2 rounded-xl border border-[#161C17]/15 bg-[#F4F5EC] hover:bg-[#161C17]/8 text-[11px] font-semibold text-[#161C17] inline-flex items-center justify-center gap-1 whitespace-nowrap disabled:opacity-55 transition-colors"
-                              >
-                                {geoBusy ? (
-                                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                                ) : (
-                                  <MapPin className="w-3.5 h-3.5 shrink-0" />
-                                )}
-                                <span>Usar mi ubicación</span>
-                              </button>
-                              <a
-                                href="https://www.google.com/maps"
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="w-full h-10 px-2 rounded-xl border border-[#161C17]/15 bg-[#F4F5EC] hover:bg-[#161C17]/8 text-[11px] font-semibold text-[#161C17] inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors"
-                              >
-                                <MapIcon className="w-3.5 h-3.5 shrink-0" />
-                                <span>Abrir Google Maps</span>
-                              </a>
-                            </div>
-                            {geoFeedback && (
-                              <p className="text-[11px] text-[#566057] leading-snug">{geoFeedback}</p>
-                            )}
-                            {shippingFieldError?.field === 'mapsUrl' && (
-                              <p className="text-[11px] font-medium text-red-700 leading-snug">
-                                {shippingFieldError.message}
-                              </p>
-                            )}
-                          </div>
-                        </div>
-                      )}
-
-                      {shippingDetails.method === 'retiroVendedor' &&
-                        isPickupAvailable &&
-                        effectiveSellerPickup && (
-                          <div className="space-y-3 pt-1">
-                            <div className="rounded-xl border border-[#161C17]/12 bg-[#F4F5EC] p-3 space-y-1.5">
-                              <p className="text-xs font-semibold text-[#161C17] inline-flex items-center gap-1.5">
-                                <Store className="w-3.5 h-3.5" />
-                                <span>Punto de retiro (sin costo)</span>
-                              </p>
-                              <p className="text-xs text-[#39423A]">
-                                {effectiveSellerPickup.address.trim()}
-                              </p>
-                              <a
-                                href={effectiveSellerPickup.mapsUrl.trim()}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#161C17] underline underline-offset-2"
-                              >
-                                <ExternalLink className="w-3 h-3" />
-                                <span>Ver en Google Maps</span>
-                              </a>
-                            </div>
-
-                            <p className="text-xs font-semibold text-[#161C17]">
-                              Datos de quien retira
-                            </p>
-
-                            <div className="grid grid-cols-2 gap-2.5 items-start">
-                              <div className="min-w-0">
-                                <label
-                                  htmlFor="cart-pickup-first-name"
-                                  className={fieldLabelClassName}
-                                >
-                                  Nombre
-                                </label>
-                                <input
-                                  ref={firstNameInputRef}
-                                  id="cart-pickup-first-name"
-                                  type="text"
-                                  maxLength={120}
-                                  value={shippingDetails.firstName ?? ''}
-                                  onChange={(e) => handleFieldChange('firstName', e.target.value)}
-                                  placeholder="Ej: Juan"
-                                  aria-invalid={shippingFieldError?.field === 'firstName'}
-                                  className={getInputClass('firstName')}
-                                />
-                                {shippingFieldError?.field === 'firstName' && (
-                                  <p className="text-[11px] font-medium text-red-700 mt-1">
-                                    {shippingFieldError.message}
-                                  </p>
-                                )}
-                              </div>
-                              <div className="min-w-0">
-                                <label
-                                  htmlFor="cart-pickup-last-name"
-                                  className={fieldLabelClassName}
-                                >
-                                  Apellido
-                                </label>
-                                <input
-                                  ref={lastNameInputRef}
-                                  id="cart-pickup-last-name"
-                                  type="text"
-                                  maxLength={120}
-                                  value={shippingDetails.lastName ?? ''}
-                                  onChange={(e) => handleFieldChange('lastName', e.target.value)}
-                                  placeholder="Ej: Pérez"
-                                  aria-invalid={shippingFieldError?.field === 'lastName'}
-                                  className={getInputClass('lastName')}
-                                />
-                                {shippingFieldError?.field === 'lastName' && (
-                                  <p className="text-[11px] font-medium text-red-700 mt-1">
-                                    {shippingFieldError.message}
-                                  </p>
-                                )}
-                              </div>
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-2.5 items-start">
-                              <div className="min-w-0">
-                                <label
-                                  htmlFor="cart-pickup-dni"
-                                  className={fieldLabelClassName}
-                                >
-                                  DNI
-                                </label>
-                                <input
-                                  ref={dniInputRef}
-                                  id="cart-pickup-dni"
-                                  type="text"
-                                  inputMode="numeric"
-                                  maxLength={24}
-                                  value={shippingDetails.dni}
-                                  onChange={(e) => handleFieldChange('dni', e.target.value)}
-                                  placeholder="Sin puntos"
-                                  aria-invalid={shippingFieldError?.field === 'dni'}
-                                  className={getInputClass('dni')}
-                                />
-                                {shippingFieldError?.field === 'dni' && (
-                                  <p className="text-[11px] font-medium text-red-700 mt-1">
-                                    {shippingFieldError.message}
-                                  </p>
-                                )}
-                              </div>
-                              <div className="min-w-0">
-                                <label
-                                  htmlFor="cart-pickup-phone"
-                                  className={fieldLabelClassName}
-                                >
-                                  Teléfono
-                                </label>
-                                <input
-                                  ref={phoneInputRef}
-                                  id="cart-pickup-phone"
-                                  type="tel"
-                                  maxLength={40}
-                                  value={shippingDetails.phone}
-                                  onChange={(e) => handleFieldChange('phone', e.target.value)}
-                                  placeholder="3764123456"
-                                  aria-invalid={shippingFieldError?.field === 'phone'}
-                                  className={getInputClass('phone')}
-                                />
-                                {shippingFieldError?.field === 'phone' && (
-                                  <p className="text-[11px] font-medium text-red-700 mt-1">
-                                    {shippingFieldError.message}
-                                  </p>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                        )}
-
-                      {isCarrierMethod(shippingDetails.method) && (
-                        <div className="space-y-3 pt-1">
+                      {shippingDetails.method && (
+                        <div className="space-y-2 pt-1">
                           <p className="text-xs font-semibold text-[#161C17]">
                             Datos de entrega
                           </p>
                           <div>
-                            <label
-                              htmlFor="cart-carrier-full-name"
-                              className={fieldLabelClassName}
-                            >
-                              Nombre y apellido
-                            </label>
                             <input
                               ref={fullNameInputRef}
-                              id="cart-carrier-full-name"
                               type="text"
                               value={shippingDetails.fullName}
                               onChange={(e) => handleFieldChange('fullName', e.target.value)}
-                              placeholder="Ej: Juan Pérez"
+                              placeholder="Nombre y apellido"
                               aria-invalid={shippingFieldError?.field === 'fullName'}
                               className={getInputClass('fullName')}
                             />
@@ -2906,22 +1722,15 @@ export function CartDrawer({
                             )}
                           </div>
 
-                          <div className="grid grid-cols-2 gap-2.5 items-start">
-                            <div className="min-w-0">
-                              <label
-                                htmlFor="cart-carrier-dni"
-                                className={fieldLabelClassName}
-                              >
-                                DNI
-                              </label>
+                          <div className="grid grid-cols-2 gap-2 items-start">
+                            <div>
                               <input
                                 ref={dniInputRef}
-                                id="cart-carrier-dni"
                                 type="text"
                                 inputMode="numeric"
                                 value={shippingDetails.dni}
                                 onChange={(e) => handleFieldChange('dni', e.target.value)}
-                                placeholder="Sin puntos"
+                                placeholder="DNI"
                                 aria-invalid={shippingFieldError?.field === 'dni'}
                                 className={getInputClass('dni')}
                               />
@@ -2931,20 +1740,13 @@ export function CartDrawer({
                                 </p>
                               )}
                             </div>
-                            <div className="min-w-0">
-                              <label
-                                htmlFor="cart-carrier-phone"
-                                className={fieldLabelClassName}
-                              >
-                                Teléfono
-                              </label>
+                            <div>
                               <input
                                 ref={phoneInputRef}
-                                id="cart-carrier-phone"
                                 type="tel"
                                 value={shippingDetails.phone}
                                 onChange={(e) => handleFieldChange('phone', e.target.value)}
-                                placeholder="3764123456"
+                                placeholder="Teléfono"
                                 aria-invalid={shippingFieldError?.field === 'phone'}
                                 className={getInputClass('phone')}
                               />
@@ -2955,83 +1757,58 @@ export function CartDrawer({
                               )}
                             </div>
                           </div>
-
-                          <div className="grid grid-cols-2 gap-2.5 items-start">
-                            <div className="min-w-0">
-                              <label
-                                htmlFor="cart-carrier-city"
-                                className={fieldLabelClassName}
-                              >
-                                Localidad
-                              </label>
-                              <input
-                                ref={cityInputRef}
-                                id="cart-carrier-city"
-                                type="text"
-                                value={shippingDetails.city}
-                                onChange={(e) => handleFieldChange('city', e.target.value)}
-                                placeholder="Ej: Posadas"
-                                aria-invalid={shippingFieldError?.field === 'city'}
-                                className={getInputClass('city')}
-                              />
-                              {shippingFieldError?.field === 'city' && (
-                                <p className="text-[11px] font-medium text-red-700 mt-1">
-                                  {shippingFieldError.message}
+                          <div>
+                            <input
+                              ref={postalCodeInputRef}
+                              type="text"
+                              value={shippingDetails.postalCodeRaw}
+                              onChange={(e) =>
+                                handleFieldChange('postalCodeRaw', e.target.value)
+                              }
+                              placeholder="Código postal"
+                              maxLength={12}
+                              aria-invalid={shippingFieldError?.field === 'postalCodeRaw'}
+                              className={getInputClass('postalCodeRaw')}
+                            />
+                            {shippingFieldError?.field === 'postalCodeRaw' ? (
+                              <p className="text-[11px] font-medium text-red-700 mt-1">
+                                {shippingFieldError.message}
+                              </p>
+                            ) : (
+                              hasRawCP &&
+                              !hasValidCP && (
+                                <p className="text-[11px] text-[#566057] mt-1">
+                                  Ingresá 4 dígitos (ej: 3300) o un CPA válido (ej: N3300ABC).
                                 </p>
-                              )}
-                            </div>
-                            <div className="min-w-0">
-                              <label
-                                htmlFor="cart-carrier-postal-code"
-                                className={fieldLabelClassName}
-                              >
-                                Código postal
-                              </label>
-                              <input
-                                ref={postalCodeInputRef}
-                                id="cart-carrier-postal-code"
-                                type="text"
-                                value={shippingDetails.postalCodeRaw}
-                                onChange={(e) =>
-                                  handleFieldChange('postalCodeRaw', e.target.value)
-                                }
-                                placeholder="Ej: 3300"
-                                maxLength={12}
-                                aria-invalid={shippingFieldError?.field === 'postalCodeRaw'}
-                                className={getInputClass('postalCodeRaw')}
-                              />
-                              {shippingFieldError?.field === 'postalCodeRaw' ? (
-                                <p className="text-[11px] font-medium text-red-700 mt-1">
-                                  {shippingFieldError.message}
-                                </p>
-                              ) : (
-                                hasRawCP &&
-                                !hasValidCP && (
-                                  <p className="text-[11px] text-[#566057] mt-1">
-                                    4 dígitos o CPA.
-                                  </p>
-                                )
-                              )}
-                            </div>
+                              )
+                            )}
                           </div>
-
+                          <div>
+                            <input
+                              ref={cityInputRef}
+                              type="text"
+                              value={shippingDetails.city}
+                              onChange={(e) => handleFieldChange('city', e.target.value)}
+                              placeholder="Localidad"
+                              aria-invalid={shippingFieldError?.field === 'city'}
+                              className={getInputClass('city')}
+                            />
+                            {shippingFieldError?.field === 'city' && (
+                              <p className="text-[11px] font-medium text-red-700 mt-1">
+                                {shippingFieldError.message}
+                              </p>
+                            )}
+                          </div>
                           {isBranchMethod(shippingDetails.method) ? (
                             <div>
-                              <label
-                                htmlFor="cart-carrier-branch"
-                                className={fieldLabelClassName}
-                              >
-                                Sucursal preferida
-                              </label>
                               <input
                                 ref={branchInputRef}
-                                id="cart-carrier-branch"
                                 type="text"
                                 value={shippingDetails.branch}
                                 onChange={(e) =>
                                   handleFieldChange('branch', e.target.value)
                                 }
-                                placeholder="Ej: Correo Central"
+                                placeholder="Sucursal preferida"
                                 aria-invalid={shippingFieldError?.field === 'branch'}
                                 className={getInputClass('branch')}
                               />
@@ -3043,21 +1820,14 @@ export function CartDrawer({
                             </div>
                           ) : (
                             <div>
-                              <label
-                                htmlFor="cart-carrier-address"
-                                className={fieldLabelClassName}
-                              >
-                                Dirección
-                              </label>
                               <input
                                 ref={addressInputRef}
-                                id="cart-carrier-address"
                                 type="text"
                                 value={shippingDetails.address}
                                 onChange={(e) =>
                                   handleFieldChange('address', e.target.value)
                                 }
-                                placeholder="Calle, número, piso/depto"
+                                placeholder="Dirección (calle, número, piso/depto)"
                                 aria-invalid={shippingFieldError?.field === 'address'}
                                 className={getInputClass('address')}
                               />
@@ -3071,15 +1841,13 @@ export function CartDrawer({
                         </div>
                       )}
 
-                      <div className="pt-2">
-                        <button
-                          type="button"
-                          onClick={handleAcceptShipping}
-                          className="w-full h-10 rounded-full bg-[#161C17] text-[#FBFBF7] text-xs font-bold hover:opacity-92 transition-opacity"
-                        >
-                          Aceptar
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={handleAcceptShipping}
+                        className="w-full h-10 rounded-full bg-[#161C17] text-[#FBFBF7] text-xs font-bold hover:opacity-92 transition-opacity"
+                      >
+                        Aceptar
+                      </button>
                     </div>
                   </motion.div>
                 )}
@@ -3189,23 +1957,15 @@ export function CartDrawer({
                 </div>
               )}
               <div className="flex items-center justify-between gap-2 text-xs text-[#566057]">
-                <span className="min-w-0 truncate">
-                  {shippingAccepted &&
-                  shippingDetails.method === 'envioZona' &&
-                  shippingDetails.shippingZoneName
-                    ? `Envío (${shippingDetails.shippingZoneName})`
-                    : shippingAccepted && shippingDetails.method === 'retiroVendedor'
-                      ? 'Envío (Retiro)'
-                      : 'Envío'}
-                </span>
-                <span className="font-semibold tabular-nums text-[#161C17] text-right shrink-0">
+                <span className="shrink-0">Envío</span>
+                <span className="font-semibold tabular-nums text-[#161C17] text-right">
                   {!shippingAccepted
                     ? 'Sin definir'
-                    : shippingDetails.method === 'retiroVendedor'
-                      ? formatARS(0)
-                      : shippingIsQuote
-                        ? 'a cotizar'
-                        : formatARS(shippingDetails.cost)}
+                    : shippingDetails.method === 'coordinar'
+                    ? 'Acordás el envío por WhatsApp'
+                    : shippingIsQuote
+                    ? 'a cotizar'
+                    : formatARS(shippingDetails.cost)}
                 </span>
               </div>
               <div className="flex items-center justify-between pt-1.5 border-t border-[#161C17]/10">
@@ -3365,6 +2125,13 @@ export function CartDrawer({
           </div>
         </div>
       )}
+
+      <ProvincePickerSheet
+        open={provinceSheetOpen}
+        selectedProvince={selectedProvince}
+        onSelect={handleProvinceChange}
+        onClose={() => setProvinceSheetOpen(false)}
+      />
 
       <BottomSheet
         open={couponSheetOpen}
@@ -3579,105 +2346,7 @@ export function CartDrawer({
           </div>
         </div>
       </BottomSheet>
-
-      <ZonePickerSheet
-        open={
-          zoneSheetOpen &&
-          open &&
-          shippingOpen &&
-          shippingDetails.method === 'envioZona'
-        }
-        zones={activeZones}
-        selectedZoneId={selectedActiveZone?.id ?? ''}
-        onSelect={handleSelectZone}
-        onClose={() => setZoneSheetOpen(false)}
-      />
     </DrawerShell>
-  );
-}
-
-function ZonePickerSheet({
-  open,
-  zones,
-  selectedZoneId,
-  onSelect,
-  onClose,
-}: {
-  open: boolean;
-  zones: ShippingZone[];
-  selectedZoneId: string;
-  onSelect: (zoneId: string) => void;
-  onClose: () => void;
-}) {
-  return (
-    <BottomSheet
-      open={open}
-      onClose={onClose}
-      title="Elegí tu localidad"
-      ariaLabel="Elegí tu localidad"
-      zIndexClass="z-[80]"
-      maxHeightClass="max-h-[80dvh]"
-      sheetClassName="pb-safe"
-      bodyClassName="px-5 py-4 space-y-2 pb-[max(1rem,env(safe-area-inset-bottom))]"
-      headerExtra={
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Cerrar"
-          className="w-8 h-8 rounded-full bg-[#161C17]/8 hover:bg-[#161C17]/15 flex items-center justify-center text-[#161C17] transition-colors"
-        >
-          <X className="w-4 h-4" />
-        </button>
-      }
-    >
-      {zones.length === 0 ? (
-        <p className="text-sm text-[#566057] py-6 text-center">
-          No hay localidades de envío disponibles por el momento
-        </p>
-      ) : (
-        <div role="radiogroup" aria-label="Elegí tu localidad" className="space-y-2">
-          {zones.map((zone) => {
-            const selected = selectedZoneId === zone.id;
-            return (
-              <button
-                key={zone.id}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                onClick={() => {
-                  onSelect(zone.id);
-                  onClose();
-                }}
-                className={`w-full min-h-[48px] px-4 py-2.5 rounded-2xl border flex items-center justify-between gap-3 text-left transition-colors ${
-                  selected
-                    ? 'bg-[#161C17] text-[#FBFBF7] border-[#161C17]'
-                    : 'bg-[#FBFBF7] text-[#161C17] border-[#161C17]/12 hover:border-[#161C17]/30'
-                }`}
-              >
-                <span className="flex items-center gap-2.5 min-w-0">
-                  <span
-                    className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 ${
-                      selected
-                        ? 'border-[#FBFBF7] bg-[#FBFBF7]/15'
-                        : 'border-[#161C17]/30'
-                    }`}
-                    aria-hidden="true"
-                  >
-                    {selected && <Check className="w-3.5 h-3.5 stroke-[2.5]" />}
-                  </span>
-                  <span className="text-sm font-semibold leading-snug">
-                    {zone.name}
-                  </span>
-                </span>
-                <span className="text-sm font-bold tabular-nums shrink-0 whitespace-nowrap">
-                  {formatARS(zone.cost)}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      )}
-    </BottomSheet>
   );
 }
 

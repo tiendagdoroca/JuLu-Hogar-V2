@@ -1,5 +1,5 @@
-import type { Coupon } from '../types/store.ts';
-import { FIELD_LIMITS, formatARS } from './format.ts';
+import type { Coupon } from '../types/store';
+import { FIELD_LIMITS, formatARS } from './format';
 
 export const COUPON_CODE_REGEX = /^[A-Z0-9]{3,20}$/;
 

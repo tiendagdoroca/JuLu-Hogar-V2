@@ -1,4 +1,9 @@
-export const SHIPPING_PROVINCE_OPTIONS = ['Misiones'] as const;
+export const SHIPPING_PROVINCE_OPTIONS = [
+  'Buenos Aires',
+  'Entre Ríos',
+  'Misiones',
+  'Otra',
+] as const;
 
 export type ShippingProvinceOption = (typeof SHIPPING_PROVINCE_OPTIONS)[number];
 
@@ -159,21 +164,14 @@ export function isShippingMethodEnabled(
   return false;
 }
 
-const CARRIER_SHIPPING_METHOD_SET = new Set<string>([
-  'correoDomicilio',
-  'correoSucursal',
-  'andreaniDomicilio',
-  'andreaniSucursal',
-]);
-
 /**
  * Whether changing cart item quantity after accepting this shipping method
- * invalidates acceptance (tier-priced carriers yes; "envioZona", "retiroVendedor", and "coordinar" no).
+ * invalidates acceptance (tier-priced carriers yes; "coordinar" no).
  */
 export function doesShippingRequireReacceptOnQtyChange(
   method: string | null | undefined
 ): boolean {
-  return typeof method === 'string' && CARRIER_SHIPPING_METHOD_SET.has(method);
+  return Boolean(method) && method !== 'coordinar';
 }
 
 export function hasShippingQtyChangedForMethod(

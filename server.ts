@@ -12,14 +12,11 @@ import {
 } from './src/lib/cloudinaryServer.ts';
 import {
   evaluateUserRole,
+  fetchStoreCarrierAvailability,
   SOLE_ADMIN_EMAIL,
-  validateOrderWithFirestore,
+  validateOrderPayload,
   type RoleEvaluation,
 } from './src/lib/rbac.ts';
-import {
-  createInMemoryRateLimiter,
-  createSecurityHeadersMiddleware,
-} from './src/lib/securityMiddleware.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -91,39 +88,16 @@ function requireAdmin(req: VerifiedRequest, res: Response, next: NextFunction) {
 
 async function createServer() {
   const app = express();
-  const isProd = process.env.NODE_ENV === 'production';
-
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
 
-  app.use(createSecurityHeadersMiddleware(isProd));
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
 
   app.use(express.json({ limit: '128kb' }));
-
-  const authRateLimiter = createInMemoryRateLimiter({
-    name: 'auth',
-    windowMs: 60_000,
-    maxRequests: 30,
-    message: 'Demasiadas solicitudes de autenticación. Intentá nuevamente en un minuto.',
-  });
-
-  const orderValidateRateLimiter = createInMemoryRateLimiter({
-    name: 'orders-validate',
-    windowMs: 60_000,
-    maxRequests: 20,
-    message: 'Demasiados intentos de validación de pedido. Aguardá un momento.',
-  });
-
-  const cloudinaryRateLimiter = createInMemoryRateLimiter({
-    name: 'cloudinary',
-    windowMs: 60_000,
-    maxRequests: 30,
-    message: 'Demasiadas operaciones de imagen. Intentá nuevamente en un minuto.',
-  });
-
-  app.use('/api/auth', authRateLimiter);
-  app.use('/api/orders/validate', orderValidateRateLimiter);
-  app.use('/api/cloudinary', cloudinaryRateLimiter);
 
   app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
     if (err instanceof SyntaxError && 'body' in err) {
@@ -184,13 +158,11 @@ async function createServer() {
       return;
     }
 
-    const idToken = extractBearerToken(req) ?? undefined;
-    const result = await validateOrderWithFirestore({
-      projectId: firebaseConfig.projectId,
-      databaseId: firebaseConfig.firestoreDatabaseId ?? '(default)',
-      input: req.body ?? {},
-      idToken,
-    });
+    const carrierAvailability = await fetchStoreCarrierAvailability(
+      firebaseConfig.projectId,
+      firebaseConfig.firestoreDatabaseId ?? '(default)'
+    );
+    const result = validateOrderPayload(req.body ?? {}, carrierAvailability);
     if (!result.valid || !result.sanitized) {
       res.status(400).json({
         valid: false,
@@ -211,22 +183,19 @@ async function createServer() {
   // Cloudinary admin status (non-secret metadata only; never exposes API key/secret values).
   app.get('/api/cloudinary/status', requireAuth, requireAdmin, (_req: VerifiedRequest, res: Response) => {
     const cfg = getCloudinaryServerConfig();
-    res.setHeader('Cache-Control', 'no-store');
     res.json({
       cloudName: cfg.cloudName,
       uploadPreset: cfg.uploadPreset,
       assetFolder: cfg.assetFolder,
       unsignedUploadReady: true,
-      signedUploadReady: cfg.signedReady,
       signedDeleteReady: cfg.signedReady,
       missingSecrets: cfg.missingSecrets,
     });
   });
 
-  // Admin-only server-side validation pre-check before upload to Cloudinary.
+  // Admin-only server-side validation before unsigned upload to Cloudinary.
   app.post('/api/cloudinary/validate-upload', requireAuth, requireAdmin, (req: VerifiedRequest, res: Response) => {
     const cfg = getCloudinaryServerConfig();
-    res.setHeader('Cache-Control', 'no-store');
     const validation = validateUploadMetadata({
       mimeType: req.body?.mimeType,
       filename: req.body?.filename,
@@ -245,30 +214,10 @@ async function createServer() {
   });
 
   // Admin-only signature endpoint for signed Cloudinary uploads when private secrets are configured.
-  app.post('/api/cloudinary/sign-upload', requireAuth, requireAdmin, (req: VerifiedRequest, res: Response) => {
+  app.post('/api/cloudinary/sign-upload', requireAuth, requireAdmin, (_req: VerifiedRequest, res: Response) => {
     const cfg = getCloudinaryServerConfig();
-    res.setHeader('Cache-Control', 'no-store');
-
-    const hasMetadata =
-      req.body &&
-      (req.body.mimeType !== undefined ||
-        req.body.filename !== undefined ||
-        req.body.bytes !== undefined);
-    if (hasMetadata) {
-      const validation = validateUploadMetadata({
-        mimeType: req.body.mimeType,
-        filename: req.body.filename,
-        bytes: req.body.bytes,
-      });
-      if (!validation.valid) {
-        res.status(400).json({ valid: false, error: validation.error });
-        return;
-      }
-    }
-
     if (!cfg.signedReady) {
       res.status(503).json({
-        signedConfigured: false,
         error: `Faltan credenciales privadas en el servidor: ${cfg.missingSecrets.join(', ')}.`,
         missingSecrets: cfg.missingSecrets,
       });
@@ -292,7 +241,6 @@ async function createServer() {
   // Admin-only signed deletion of a Cloudinary image asset (keeps CLOUDINARY_API_SECRET strictly on server).
   app.post('/api/cloudinary/destroy', requireAuth, requireAdmin, async (req: VerifiedRequest, res: Response) => {
     const cfg = getCloudinaryServerConfig();
-    res.setHeader('Cache-Control', 'no-store');
     if (!cfg.signedReady) {
       res.status(503).json({
         ok: false,
@@ -376,6 +324,8 @@ async function createServer() {
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'Ruta de API no encontrada.' });
   });
+
+  const isProd = process.env.NODE_ENV === 'production';
 
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');

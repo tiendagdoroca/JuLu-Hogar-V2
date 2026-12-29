@@ -21,10 +21,7 @@ import {
   type ShippingRates,
 } from '../../lib/shippingRates';
 import { readIntroCache, saveIntroCache } from '../../lib/introCache';
-import {
-  saveCarrierAvailabilityAdmin,
-  saveStoreSettingsAdmin,
-} from '../../services/storeService';
+import { saveStoreSettingsAdmin } from '../../services/storeService';
 import {
   DEFAULT_STORE_SETTINGS,
   type StoreSettings,
@@ -73,7 +70,7 @@ export function SettingsTab({ settings, onSaved, onNotify }: SettingsTabProps) {
   const [andreaniEnabled, setAndreaniEnabled] = useState<boolean>(
     settings.andreaniEnabled !== false
   );
-  const [busyCarrier, setBusyCarrier] = useState<'correoEnabled' | 'andreaniEnabled' | null>(null);
+  const [shippingRegionTab, setShippingRegionTab] = useState<keyof ShippingRates>('baEr');
   const [confirmRestoreRates, setConfirmRestoreRates] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -92,23 +89,9 @@ export function SettingsTab({ settings, onSaved, onNotify }: SettingsTabProps) {
     setTiktokUrl(settings.tiktokUrl ?? '');
     setTermsText(settings.termsText ?? '');
     setShippingRates(sanitizeShippingRates(settings.shippingRates));
-  }, [
-    settings.whatsappNumber,
-    settings.defaultThemeColor,
-    settings.priceColor,
-    settings.offerPriceColor,
-    settings.heroPriceColor,
-    settings.instagramUrl,
-    settings.facebookUrl,
-    settings.tiktokUrl,
-    settings.termsText,
-    settings.shippingRates,
-  ]);
-
-  useEffect(() => {
     setCorreoEnabled(settings.correoEnabled !== false);
     setAndreaniEnabled(settings.andreaniEnabled !== false);
-  }, [settings.correoEnabled, settings.andreaniEnabled]);
+  }, [settings]);
 
   const handleRateChange = (
     region: keyof ShippingRates,
@@ -135,46 +118,10 @@ export function SettingsTab({ settings, onSaved, onNotify }: SettingsTabProps) {
     }));
   };
 
-  const handleToggleCarrier = async (carrier: 'correoEnabled' | 'andreaniEnabled') => {
-    if (busyCarrier !== null) return;
-    const prevValue = carrier === 'correoEnabled' ? correoEnabled : andreaniEnabled;
-    const nextValue = !prevValue;
-    if (carrier === 'correoEnabled') {
-      setCorreoEnabled(nextValue);
-    } else {
-      setAndreaniEnabled(nextValue);
-    }
-    setBusyCarrier(carrier);
-    try {
-      await saveCarrierAvailabilityAdmin(carrier, nextValue);
-      onSaved({
-        ...settings,
-        [carrier]: nextValue,
-      });
-      onNotify('Cambios aplicados');
-    } catch (err) {
-      if (carrier === 'correoEnabled') {
-        setCorreoEnabled(prevValue);
-      } else {
-        setAndreaniEnabled(prevValue);
-      }
-      console.error('Error al actualizar disponibilidad de correo:', err);
-      onNotify(
-        `No se pudo actualizar ${carrier === 'correoEnabled' ? 'Correo Argentino' : 'Andreani'}.`,
-        'error'
-      );
-    } finally {
-      setBusyCarrier(null);
-    }
-  };
-
   const handleRestoreDefaultRates = () => {
-    setShippingRates((prev) => ({
-      ...prev,
-      misiones: cloneDefaultShippingRates().misiones,
-    }));
+    setShippingRates(cloneDefaultShippingRates());
     setConfirmRestoreRates(false);
-    onNotify('Valores por defecto cargados para Misiones. Guardá los cambios para aplicar.');
+    onNotify('Valores por defecto cargados. Guardá los cambios para aplicar.');
   };
 
   const previewUrl = buildWhatsappUrl(
@@ -222,7 +169,7 @@ export function SettingsTab({ settings, onSaved, onNotify }: SettingsTabProps) {
 
     setSaving(true);
     try {
-      const nextForSave: StoreSettings = {
+      const next: StoreSettings = {
         whatsappNumber: whatsappNumber.trim(),
         defaultThemeColor: normalizeHex(defaultThemeColor),
         priceColor: normalizeHex(priceColor, DEFAULT_STORE_SETTINGS.priceColor ?? '#161C17'),
@@ -243,14 +190,10 @@ export function SettingsTab({ settings, onSaved, onNotify }: SettingsTabProps) {
         tiktokUrl: cleanTt,
         termsText: termsText.slice(0, FIELD_LIMITS.termsText),
         shippingRates,
+        correoEnabled,
+        andreaniEnabled,
       };
-      await saveStoreSettingsAdmin(nextForSave);
-      const next: StoreSettings = {
-        ...nextForSave,
-        correoEnabled: settings.correoEnabled !== false,
-        andreaniEnabled: settings.andreaniEnabled !== false,
-        ...(settings.sellerPickup !== undefined ? { sellerPickup: settings.sellerPickup } : {}),
-      };
+      await saveStoreSettingsAdmin(next);
       onSaved(next);
 
       const prevCache = readIntroCache();
@@ -488,7 +431,7 @@ export function SettingsTab({ settings, onSaved, onNotify }: SettingsTabProps) {
             <span>Tarifas y medios de envío</span>
           </span>
           <p className="text-xs text-[#A1A8A3]">
-            Activá o desactivá cada correo por separado (se guarda al instante) y editá sus tarifas para Misiones.
+            Activá o desactivá cada correo por separado y editá sus tarifas. Los correos desactivados no aparecen en el carrito.
           </p>
         </div>
 
@@ -498,19 +441,16 @@ export function SettingsTab({ settings, onSaved, onNotify }: SettingsTabProps) {
             <div className="min-w-0">
               <p className="text-sm font-semibold text-[#F3F4F1]">Correo Argentino</p>
               <p className="text-xs text-[#A1A8A3]">
-                {correoEnabled
-                  ? 'Habilitado: se muestra en el carrito para envío a domicilio y a sucursal'
-                  : 'Deshabilitado: se oculta en el carrito tanto a domicilio como a sucursal'}
+                {correoEnabled ? 'Disponible en el carrito (domicilio y sucursal)' : 'Oculto en el carrito'}
               </p>
             </div>
             <button
               type="button"
               role="switch"
-              disabled={busyCarrier !== null}
               aria-checked={correoEnabled}
               aria-label="Activar Correo Argentino"
-              onClick={() => void handleToggleCarrier('correoEnabled')}
-              className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border transition-colors disabled:opacity-60 disabled:cursor-wait ${
+              onClick={() => setCorreoEnabled((prev) => !prev)}
+              className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
                 correoEnabled
                   ? 'bg-emerald-500 border-emerald-400'
                   : 'bg-white/10 border-white/15'
@@ -528,19 +468,16 @@ export function SettingsTab({ settings, onSaved, onNotify }: SettingsTabProps) {
             <div className="min-w-0">
               <p className="text-sm font-semibold text-[#F3F4F1]">Andreani</p>
               <p className="text-xs text-[#A1A8A3]">
-                {andreaniEnabled
-                  ? 'Habilitado: se muestra en el carrito para envío a domicilio y a sucursal'
-                  : 'Deshabilitado: se oculta en el carrito tanto a domicilio como a sucursal'}
+                {andreaniEnabled ? 'Disponible en el carrito (domicilio y sucursal)' : 'Oculto en el carrito'}
               </p>
             </div>
             <button
               type="button"
               role="switch"
-              disabled={busyCarrier !== null}
               aria-checked={andreaniEnabled}
               aria-label="Activar Andreani"
-              onClick={() => void handleToggleCarrier('andreaniEnabled')}
-              className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border transition-colors disabled:opacity-60 disabled:cursor-wait ${
+              onClick={() => setAndreaniEnabled((prev) => !prev)}
+              className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
                 andreaniEnabled
                   ? 'bg-emerald-500 border-emerald-400'
                   : 'bg-white/10 border-white/15'
@@ -553,14 +490,56 @@ export function SettingsTab({ settings, onSaved, onNotify }: SettingsTabProps) {
               />
             </button>
           </div>
+
+          <div className="px-4 py-3 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-[#F3F4F1]">Coordinar con el vendedor</p>
+              <p className="text-xs text-[#A1A8A3]">
+                Pide datos completos de entrega y queda disponible en todo momento.
+              </p>
+            </div>
+            <span className="shrink-0 text-[11px] font-semibold text-emerald-300">
+              Siempre activo
+            </span>
+          </div>
         </div>
 
-        <p className="text-xs font-semibold text-[#D5E0D7]">Tarifas para Misiones</p>
+        {/* Region Tabs */}
+        <div
+          role="tablist"
+          aria-label="Región de envío"
+          className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#0B0D0C] border border-white/10"
+        >
+          {(
+            [
+              { key: 'baEr', label: 'Buenos Aires y Entre Ríos' },
+              { key: 'misiones', label: 'Misiones' },
+            ] as const
+          ).map((tab) => {
+            const active = shippingRegionTab === tab.key;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setShippingRegionTab(tab.key)}
+                className={`min-h-10 px-2.5 py-2 rounded-lg text-xs font-semibold leading-tight text-center transition-colors ${
+                  active
+                    ? 'bg-[#F3F4F1] text-[#0B0D0C]'
+                    : 'text-[#A1A8A3] hover:text-[#F3F4F1]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
 
-        {/* Pair Cards (Misiones only) */}
+        {/* Pair Cards */}
         {(() => {
-          const region: keyof ShippingRates = 'misiones';
-          const regionLabel = 'Misiones';
+          const regionLabel =
+            shippingRegionTab === 'baEr' ? 'Buenos Aires y Entre Ríos' : 'Misiones';
           const pairCards = [
             {
               title: '1 unidad',
@@ -582,14 +561,14 @@ export function SettingsTab({ settings, onSaved, onNotify }: SettingsTabProps) {
             <div className="space-y-3">
               {pairCards.map((card) => (
                 <div
-                  key={`${region}-${card.title}`}
+                  key={`${shippingRegionTab}-${card.title}`}
                   className="rounded-2xl border border-white/10 bg-[#0B0D0C] p-4 space-y-4"
                 >
                   <h4 className="text-sm font-bold text-[#F3F4F1]">{card.title}</h4>
 
                   <div className="space-y-3.5">
                     {card.carriers.map((carrier, idx) => {
-                      const entry = shippingRates[region][carrier.key];
+                      const entry = shippingRates[shippingRegionTab][carrier.key];
                       const hasDomicilio = entry.domicilio !== null;
                       const hasSucursal = entry.sucursal !== null;
                       const isCarrierActive = carrier.key.startsWith('correo')
@@ -630,7 +609,7 @@ export function SettingsTab({ settings, onSaved, onNotify }: SettingsTabProps) {
                                   onFocus={(e) => e.currentTarget.select()}
                                   onChange={(e) =>
                                     handleRateChange(
-                                      region,
+                                      shippingRegionTab,
                                       carrier.key,
                                       'domicilio',
                                       e.target.value
@@ -665,7 +644,7 @@ export function SettingsTab({ settings, onSaved, onNotify }: SettingsTabProps) {
                                   onFocus={(e) => e.currentTarget.select()}
                                   onChange={(e) =>
                                     handleRateChange(
-                                      region,
+                                      shippingRegionTab,
                                       carrier.key,
                                       'sucursal',
                                       e.target.value
@@ -691,7 +670,7 @@ export function SettingsTab({ settings, onSaved, onNotify }: SettingsTabProps) {
 
         <div className="space-y-2.5 pt-0.5">
           <p className="text-xs text-[#A1A8A3]">
-            Si dejás un campo vacío, en el carrito se muestra como “A cotizar”. Correo Argentino y Andreani están disponibles para 1 o 2 unidades en Misiones. Para 3 unidades o más se ofrecen las otras opciones de entrega disponibles.
+            Si dejás un campo vacío, en el carrito se muestra como &ldquo;A cotizar&rdquo;. Para 3 unidades o más, u &ldquo;Otra&rdquo; provincia, solo se ofrece &ldquo;Coordinar con el vendedor&rdquo;.
           </p>
 
           {confirmRestoreRates ? (

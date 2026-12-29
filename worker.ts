@@ -1,8 +1,9 @@
 import { createRemoteJWKSet, jwtVerify, type JWTPayload } from 'jose';
 import {
   evaluateUserRole,
+  fetchStoreCarrierAvailability,
   SOLE_ADMIN_EMAIL,
-  validateOrderWithFirestore,
+  validateOrderPayload,
   type RoleEvaluation,
 } from './src/lib/rbac.ts';
 
@@ -373,16 +374,12 @@ async function handleApiRequest(request: Request, env: WorkerEnv, pathname: stri
     const parsed = await readJsonBody(request);
     if (!parsed.ok) return parsed.response;
 
-    const projectId = getFirebaseProjectId(env);
     const databaseId = (env.FIRESTORE_DATABASE_ID || DEFAULT_FIRESTORE_DATABASE_ID).trim();
-    const idToken = extractBearerToken(request) ?? undefined;
-
-    const result = await validateOrderWithFirestore({
-      projectId,
-      databaseId,
-      input: parsed.data,
-      idToken,
-    });
+    const carrierAvailability = await fetchStoreCarrierAvailability(
+      getFirebaseProjectId(env),
+      databaseId
+    );
+    const result = validateOrderPayload(parsed.data, carrierAvailability);
     if (!result.valid || !result.sanitized) {
       return jsonResponse(
         {
@@ -414,7 +411,6 @@ async function handleApiRequest(request: Request, env: WorkerEnv, pathname: stri
       uploadPreset: cfg.uploadPreset,
       assetFolder: cfg.assetFolder,
       unsignedUploadReady: true,
-      signedUploadReady: cfg.signedReady,
       signedDeleteReady: cfg.signedReady,
       missingSecrets: cfg.missingSecrets,
     });
@@ -454,29 +450,10 @@ async function handleApiRequest(request: Request, env: WorkerEnv, pathname: stri
     const denied = requireAdminResponse(verified.auth);
     if (denied) return denied;
 
-    const parsed = await readJsonBody(request);
-    if (!parsed.ok) return parsed.response;
-
-    const hasMetadata =
-      parsed.data.mimeType !== undefined ||
-      parsed.data.filename !== undefined ||
-      parsed.data.bytes !== undefined;
-    if (hasMetadata) {
-      const validation = validateUploadMetadata({
-        mimeType: parsed.data.mimeType,
-        filename: parsed.data.filename,
-        bytes: parsed.data.bytes,
-      });
-      if (!validation.valid) {
-        return jsonResponse({ valid: false, error: validation.error }, 400);
-      }
-    }
-
     const cfg = getCloudinaryConfig(env);
     if (!cfg.signedReady) {
       return jsonResponse(
         {
-          signedConfigured: false,
           error: `Faltan credenciales privadas en el servidor: ${cfg.missingSecrets.join(', ')}.`,
           missingSecrets: cfg.missingSecrets,
         },

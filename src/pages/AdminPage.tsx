@@ -22,7 +22,6 @@ import {
   Tag,
   Ticket,
   Trash2,
-  Truck,
   Users,
   X,
 } from 'lucide-react';
@@ -35,7 +34,6 @@ import { OrdersTab } from '../components/admin/OrdersTab';
 import { ProductFormModal } from '../components/admin/ProductFormModal';
 import { PromosTab } from '../components/admin/PromosTab';
 import { SettingsTab } from '../components/admin/SettingsTab';
-import { ShippingTab } from '../components/admin/ShippingTab';
 import { ImageWithFallback } from '../components/ImageWithFallback';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -83,7 +81,6 @@ type AdminTab =
   | 'customers'
   | 'promos'
   | 'coupons'
-  | 'shipping'
   | 'settings';
 
 const MORE_TABS: readonly AdminTab[] = [
@@ -91,7 +88,6 @@ const MORE_TABS: readonly AdminTab[] = [
   'customers',
   'promos',
   'coupons',
-  'shipping',
   'settings',
 ];
 
@@ -479,7 +475,6 @@ export function AdminPage() {
     { id: 'customers', label: 'Clientes', icon: Users },
     { id: 'promos', label: 'Promos', icon: Tag },
     { id: 'coupons', label: 'Cupones', icon: Ticket },
-    { id: 'shipping', label: 'Envíos', icon: Truck },
     { id: 'settings', label: 'Ajustes', icon: Settings },
   ];
 
@@ -514,12 +509,6 @@ export function AdminPage() {
       label: 'Cupones',
       description: 'Códigos promocionales para el carrito',
       icon: Ticket,
-    },
-    {
-      id: 'shipping',
-      label: 'Envíos',
-      description: 'Zonas de Misiones y punto de retiro',
-      icon: Truck,
     },
     {
       id: 'settings',
@@ -898,8 +887,6 @@ export function AdminPage() {
             onRefresh={loadAdminData}
             onNotify={notify}
           />
-        ) : activeTab === 'shipping' ? (
-          <ShippingTab onNotify={notify} />
         ) : (
           <SettingsTab
             settings={settings}

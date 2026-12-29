@@ -102,17 +102,6 @@
       },
       "required": ["name", "slug", "order", "active"]
     },
-    "ShippingZone": {
-      "title": "ShippingZone",
-      "description": "Zona de envío a domicilio dentro de la provincia de Misiones con costo fijo en ARS.",
-      "type": "object",
-      "properties": {
-        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
-        "cost": { "type": "number" },
-        "active": { "type": "boolean" }
-      },
-      "required": ["name", "cost", "active"]
-    },
     "Order": {
       "title": "Order",
       "description": "Pedido registrado por un cliente autenticado.",
@@ -137,15 +126,7 @@
         "couponCode": { "type": "string", "maxLength": 20 },
         "shippingMethod": {
           "type": "string",
-          "enum": [
-            "correoDomicilio",
-            "correoSucursal",
-            "andreaniDomicilio",
-            "andreaniSucursal",
-            "envioZona",
-            "retiroVendedor",
-            "coordinar"
-          ]
+          "enum": ["correoDomicilio", "correoSucursal", "andreaniDomicilio", "andreaniSucursal", "coordinar"]
         },
         "shippingCost": { "type": "number" },
         "isQuote": { "type": "boolean" },
@@ -212,8 +193,7 @@
         "termsText": { "type": "string", "maxLength": 5000 },
         "correoEnabled": { "type": "boolean" },
         "andreaniEnabled": { "type": "boolean" },
-        "shippingRates": { "type": "object" },
-        "sellerPickup": { "type": "object" }
+        "shippingRates": { "type": "object" }
       },
       "required": ["whatsappNumber", "defaultThemeColor"]
     },
@@ -267,10 +247,6 @@
     "/categories/{categoryId}": {
       "schema": { "$ref": "#/entities/Category" },
       "description": "Categorías del catálogo. Lectura pública con active == true; lectura total y escritura solo para el administrador."
-    },
-    "/shippingZones/{zoneId}": {
-      "schema": { "$ref": "#/entities/ShippingZone" },
-      "description": "Zonas de envío local de Misiones. Lectura pública con active == true; lectura total y escritura solo para el administrador."
     },
     "/orders/{orderId}": {
       "schema": { "$ref": "#/entities/Order" },

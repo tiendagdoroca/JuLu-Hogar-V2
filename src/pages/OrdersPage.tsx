@@ -3,7 +3,6 @@ import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Bell,
-  ExternalLink,
   Loader2,
   LogOut,
   MessageCircle,
@@ -17,8 +16,7 @@ import {
 import { BottomSheet } from '../components/BottomSheet';
 import { useAuth } from '../context/AuthContext';
 import { useOrderNotifications } from '../context/OrderNotificationsContext';
-import { formatARS, SHIPPING_METHOD_LABELS } from '../lib/format';
-import { isValidGoogleMapsUrl } from '../lib/googleMaps';
+import { formatARS } from '../lib/format';
 import {
   buildHiddenOrderHistoryStorageKey,
   buildSavedOrderWhatsappUrl,
@@ -387,112 +385,21 @@ export function OrdersPage() {
                       ))}
                     </ul>
 
-                    <div className="rounded-2xl bg-[#161C17]/[0.03] border border-[#161C17]/8 px-3.5 py-3 text-xs text-[#161C17]/70 space-y-2">
-                      <div className="space-y-1">
-                        <div className="flex justify-between gap-2">
-                          <span>Subtotal</span>
-                          <span className="tabular-nums font-medium text-[#161C17]">
-                            {formatARS(order.subtotal)}
-                          </span>
-                        </div>
+                    <div className="text-xs text-[#161C17]/65 space-y-0.5">
+                      <p>
+                        Subtotal: <strong className="text-[#161C17]">{formatARS(order.subtotal)}</strong>
                         {order.discountAmount > 0 && (
-                          <div className="flex justify-between gap-2 text-emerald-700 font-medium">
-                            <span>
-                              Descuento{order.couponCode ? ` (${order.couponCode})` : ''}
-                            </span>
-                            <span className="tabular-nums">-{formatARS(order.discountAmount)}</span>
-                          </div>
+                          <> · Descuento: -{formatARS(order.discountAmount)}</>
                         )}
-                        <div className="flex justify-between gap-2">
-                          <span>Envío ({SHIPPING_METHOD_LABELS[order.shippingMethod]})</span>
-                          <span className="tabular-nums font-medium text-[#161C17]">
-                            {order.isQuote ? 'A cotizar' : formatARS(order.shippingCost)}
-                          </span>
-                        </div>
-                        <div className="flex justify-between gap-2 pt-1 border-t border-[#161C17]/8 font-bold text-[#161C17]">
-                          <span>Total</span>
-                          <span className="tabular-nums">{formatARS(order.total)}</span>
-                        </div>
-                      </div>
-
-                      <div className="pt-2 border-t border-[#161C17]/8 space-y-0.5 text-[#39423A]">
-                        <p className="font-semibold text-[#161C17]">
-                          {order.shippingMethod === 'retiroVendedor'
-                            ? 'Retiro en punto del vendedor'
-                            : 'Datos de entrega'}
+                        {' · '}
+                        Envío: {order.isQuote ? 'A cotizar' : formatARS(order.shippingCost)}
+                      </p>
+                      {order.shipping.city && (
+                        <p>
+                          Entrega: {order.shipping.address || order.shipping.branch || 'A coordinar'},{' '}
+                          {order.shipping.city}
                         </p>
-                        {order.shippingMethod === 'retiroVendedor' ? (
-                          <>
-                            {order.shipping.pickupAddress && (
-                              <p>Dirección: {order.shipping.pickupAddress}</p>
-                            )}
-                          </>
-                        ) : order.shippingMethod === 'envioZona' ? (
-                          <>
-                            <p>
-                              {[
-                                [order.shipping.street, order.shipping.streetNumber]
-                                  .filter(Boolean)
-                                  .join(' '),
-                                order.shipping.floorApt,
-                                order.shipping.neighborhood
-                                  ? `Barrio ${order.shipping.neighborhood}`
-                                  : '',
-                              ]
-                                .filter(Boolean)
-                                .join(', ') || order.shipping.address}
-                            </p>
-                            <p>
-                              {[
-                                order.shipping.shippingZoneName || order.shipping.city,
-                                order.shipping.postalCode ? `CP ${order.shipping.postalCode}` : '',
-                                order.shipping.province,
-                              ]
-                                .filter(Boolean)
-                                .join(' · ')}
-                            </p>
-                            {order.shipping.references && (
-                              <p>Referencias: {order.shipping.references}</p>
-                            )}
-                          </>
-                        ) : (
-                          <>
-                            {(order.shipping.branch || order.shipping.address) && (
-                              <p>
-                                {order.shipping.branch
-                                  ? `Sucursal: ${order.shipping.branch}`
-                                  : order.shipping.address}
-                              </p>
-                            )}
-                            {(order.shipping.city ||
-                              order.shipping.postalCode ||
-                              order.shipping.province) && (
-                              <p>
-                                {[
-                                  order.shipping.city,
-                                  order.shipping.postalCode
-                                    ? `CP ${order.shipping.postalCode}`
-                                    : '',
-                                  order.shipping.province,
-                                ]
-                                  .filter(Boolean)
-                                  .join(' · ')}
-                              </p>
-                            )}
-                          </>
-                        )}
-                        {order.shipping.mapsUrl && isValidGoogleMapsUrl(order.shipping.mapsUrl) && (
-                          <a
-                            href={order.shipping.mapsUrl.trim()}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 pt-0.5 text-xs font-semibold text-[#161C17] underline underline-offset-2 hover:opacity-75"
-                          >
-                            <ExternalLink className="w-3.5 h-3.5" />
-                            <span>Ver en Google Maps</span>
-                          </a>
-                        )}
-                      </div>
+                      )}
                     </div>
 
                     {(whatsappUrl || order.status === 'pending') && (

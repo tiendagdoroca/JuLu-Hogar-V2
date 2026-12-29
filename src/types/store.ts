@@ -167,23 +167,7 @@ export type ShippingMethodKey =
   | 'correoSucursal'
   | 'andreaniDomicilio'
   | 'andreaniSucursal'
-  | 'envioZona'
-  | 'retiroVendedor'
-  // Solo lectura de pedidos históricos; rechazado al crear pedidos nuevos.
   | 'coordinar';
-
-export interface ShippingZone {
-  id: string;
-  name: string;
-  cost: number;
-  active: boolean;
-}
-
-export interface SellerPickup {
-  enabled: boolean;
-  address: string;
-  mapsUrl: string;
-}
 
 export interface ShippingDetails {
   postalCodeRaw: string;
@@ -198,17 +182,6 @@ export interface ShippingDetails {
   city: string;
   address: string;
   branch: string;
-  firstName?: string;
-  lastName?: string;
-  street?: string;
-  streetNumber?: string;
-  floorApt?: string;
-  neighborhood?: string;
-  references?: string;
-  shippingZoneId?: string;
-  shippingZoneName?: string;
-  mapsUrl?: string;
-  pickupAddress?: string;
   accepted: boolean;
   acceptedPairCount?: number;
 }
@@ -229,7 +202,6 @@ export interface StoreSettings {
   correoEnabled?: boolean;
   andreaniEnabled?: boolean;
   shippingRates?: ShippingRates;
-  sellerPickup?: SellerPickup;
 }
 
 export type UserRole = 'admin' | 'customer';
@@ -277,17 +249,6 @@ export interface OrderShippingSummary {
   city?: string;
   address?: string;
   branch?: string;
-  firstName?: string;
-  lastName?: string;
-  street?: string;
-  streetNumber?: string;
-  floorApt?: string;
-  neighborhood?: string;
-  references?: string;
-  shippingZoneId?: string;
-  shippingZoneName?: string;
-  mapsUrl?: string;
-  pickupAddress?: string;
 }
 
 export interface Order {
@@ -376,11 +337,6 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   correoEnabled: true,
   andreaniEnabled: true,
   shippingRates: cloneDefaultShippingRates(),
-  sellerPickup: {
-    enabled: false,
-    address: '',
-    mapsUrl: '',
-  },
 };
 
 export const ADMIN_EMAIL = 'lisandrogabrielklu2@gmail.com';

@@ -25,18 +25,8 @@ import {
   getCouponByCode,
   getUserCart,
   saveUserCart,
-  type ValidatedOrderPayload,
 } from '../services/storeService';
-import {
-  computeOrderLineTotal,
-  computeOrderTotals,
-  getProductAvailableStock,
-} from '../lib/rbac';
-import {
-  buildOrderShippingPayload,
-  hydrateShippingDetails,
-  validateDeliveryDetails,
-} from '../lib/deliveryDetails';
+import { getProductAvailableStock } from '../lib/rbac';
 import { hasShippingQtyChangedForMethod } from '../lib/shippingRates';
 import { useAuth } from './AuthContext';
 import type { Coupon, Product, ShippingDetails } from '../types/store';
@@ -66,21 +56,10 @@ export const DEFAULT_SHIPPING_DETAILS: ShippingDetails = {
   fullName: '',
   dni: '',
   phone: '',
-  province: 'Misiones',
+  province: '',
   city: '',
   address: '',
   branch: '',
-  firstName: '',
-  lastName: '',
-  street: '',
-  streetNumber: '',
-  floorApt: '',
-  neighborhood: '',
-  references: '',
-  shippingZoneId: '',
-  shippingZoneName: '',
-  mapsUrl: '',
-  pickupAddress: '',
   accepted: false,
   acceptedPairCount: undefined,
 };
@@ -119,7 +98,7 @@ interface ShopContextValue {
   submitOrder: (options?: {
     shipping?: ShippingDetails | null;
     customerNotes?: string;
-  }) => Promise<{ orderId: string; order?: ValidatedOrderPayload } | { error: string; code?: string }>;
+  }) => Promise<{ orderId: string } | { error: string; code?: string }>;
 }
 
 const CART_KEY = 'julu_cart_v1';
@@ -160,7 +139,13 @@ export function ShopProvider({ children }: { children: ReactNode }) {
 
   const [shippingDetails, setShippingDetails] = useState<ShippingDetails>(() => {
     const stored = loadJson<unknown>(SHIPPING_KEY, null);
-    return hydrateShippingDetails(stored, DEFAULT_SHIPPING_DETAILS);
+    if (stored && typeof stored === 'object') {
+      return {
+        ...DEFAULT_SHIPPING_DETAILS,
+        ...(stored as Partial<ShippingDetails>),
+      };
+    }
+    return DEFAULT_SHIPPING_DETAILS;
   });
 
   const [appliedCouponCode, setAppliedCouponCode] = useState<string | null>(() => {
@@ -507,8 +492,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
   const cartTotal = useMemo(
     () =>
       cart.reduce(
-        // Canonical discount model: item.price is already net of item.discountPercent.
-        (acc, item) => (item.unavailable ? acc : acc + computeOrderLineTotal(item.price, item.qty)),
+        (acc, item) => (item.unavailable ? acc : acc + item.price * item.qty),
         0
       ),
     [cart]
@@ -638,8 +622,8 @@ export function ShopProvider({ children }: { children: ReactNode }) {
     [appliedCoupon, cart]
   );
 
-  // If total unit count changes after the buyer accepted carrier shipping, require re-accepting.
-  // "envioZona" and "retiroVendedor" have fixed pricing independent of unit count.
+  // If total pair count changes after the buyer accepted carrier shipping, require re-accepting.
+  // "coordinar" has no unit-count limits or pricing tiers, so quantity changes do not invalidate it.
   useEffect(() => {
     setShippingDetails((prev) => {
       if (
@@ -664,9 +648,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       if (cart.length === 0) return null;
       if (cart.some((item) => item.unavailable === true)) return null;
       const activeShipping = shippingOverride ?? shippingDetails;
-      if (!activeShipping.accepted || !activeShipping.method || activeShipping.method === 'coordinar') {
-        return null;
-      }
+      if (!activeShipping.accepted || !activeShipping.method) return null;
       if (
         hasShippingQtyChangedForMethod(
           activeShipping.method,
@@ -676,17 +658,6 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       ) {
         return null;
       }
-      const shippingPayload = buildOrderShippingPayload(activeShipping.method, activeShipping);
-      if (validateDeliveryDetails(activeShipping.method, shippingPayload).length > 0) {
-        return null;
-      }
-      const isFixedNewMethod =
-        activeShipping.method === 'envioZona' || activeShipping.method === 'retiroVendedor';
-      const shippingIsQuote = isFixedNewMethod ? false : activeShipping.isQuote === true;
-      const shippingCost =
-        activeShipping.method === 'retiroVendedor' || shippingIsQuote
-          ? 0
-          : activeShipping.cost;
       const message = buildOrderWhatsappMessage({
         orderId,
         items: cart.map((item) => ({
@@ -706,27 +677,16 @@ export function ShopProvider({ children }: { children: ReactNode }) {
             : null,
         shipping: {
           method: activeShipping.method,
-          cost: shippingCost,
-          isQuote: shippingIsQuote,
-          postalCode: shippingPayload.postalCode ?? '',
-          fullName: shippingPayload.fullName ?? '',
-          dni: shippingPayload.dni ?? '',
-          phone: shippingPayload.phone ?? '',
-          province: shippingPayload.province ?? 'Misiones',
-          city: shippingPayload.city ?? '',
-          address: shippingPayload.address ?? '',
-          branch: shippingPayload.branch ?? '',
-          firstName: shippingPayload.firstName ?? '',
-          lastName: shippingPayload.lastName ?? '',
-          street: shippingPayload.street ?? '',
-          streetNumber: shippingPayload.streetNumber ?? '',
-          floorApt: shippingPayload.floorApt ?? '',
-          neighborhood: shippingPayload.neighborhood ?? '',
-          references: shippingPayload.references ?? '',
-          shippingZoneId: shippingPayload.shippingZoneId ?? '',
-          shippingZoneName: shippingPayload.shippingZoneName ?? '',
-          mapsUrl: shippingPayload.mapsUrl ?? '',
-          pickupAddress: shippingPayload.pickupAddress ?? '',
+          cost: activeShipping.cost,
+          isQuote: activeShipping.isQuote === true,
+          postalCode: activeShipping.postalCode,
+          fullName: activeShipping.fullName,
+          dni: activeShipping.dni,
+          phone: activeShipping.phone,
+          province: activeShipping.province,
+          city: activeShipping.city,
+          address: activeShipping.address,
+          branch: activeShipping.branch,
         },
       });
       return buildWhatsappUrl(whatsappNumber, message);
@@ -738,9 +698,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
     async (options?: {
       shipping?: ShippingDetails | null;
       customerNotes?: string;
-    }): Promise<
-      { orderId: string; order?: ValidatedOrderPayload } | { error: string; code?: string }
-    > => {
+    }): Promise<{ orderId: string } | { error: string; code?: string }> => {
       if (submittingOrderRef.current) {
         return { error: 'Ya estamos registrando tu pedido, aguardá un momento.' };
       }
@@ -783,86 +741,97 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       if (!activeShipping.accepted || !activeShipping.method) {
         return { error: 'Confirmá el método y los datos de envío antes de registrar el pedido.' };
       }
-      if (activeShipping.method === 'coordinar') {
-        return {
-          error: 'Este método de envío ya no está disponible. Elegí otro método de entrega.',
-        };
-      }
-      if (
-        hasShippingQtyChangedForMethod(
-          activeShipping.method,
-          activeShipping.acceptedPairCount,
-          cartCount
-        )
-      ) {
-        return {
-          error: 'Cambió la cantidad de productos. Revisá y volvé a aceptar los datos de envío.',
-        };
-      }
-      const shippingPayload = buildOrderShippingPayload(activeShipping.method, activeShipping);
-      const deliveryErrors = validateDeliveryDetails(activeShipping.method, shippingPayload);
-      if (deliveryErrors.length > 0) {
-        return { error: deliveryErrors[0] };
-      }
 
       submittingOrderRef.current = true;
-      const rawDiscountAmount =
+      const discountAmount =
         appliedCoupon && couponEvaluation.valid && couponEvaluation.discountAmount > 0
-          ? couponEvaluation.discountAmount
+          ? Math.min(cartTotal, Math.round(couponEvaluation.discountAmount))
           : 0;
-      const isFixedNewMethod =
-        activeShipping.method === 'envioZona' || activeShipping.method === 'retiroVendedor';
-      const isQuote = isFixedNewMethod ? false : activeShipping.isQuote === true;
-      const rawShippingCost =
-        activeShipping.method === 'retiroVendedor' ? 0 : activeShipping.cost;
-      const {
+      const couponCode = discountAmount > 0 && appliedCoupon ? appliedCoupon.code : '';
+      const isQuote = activeShipping.isQuote === true;
+      const shippingCost = isQuote ? 0 : Math.max(0, Math.round(activeShipping.cost));
+      const subtotal = cart.reduce((acc, item) => acc + Math.round(item.price) * item.qty, 0);
+      const total = Math.max(0, subtotal - discountAmount + shippingCost);
+
+      const payload = {
+        items: cart.map((item) => ({
+          productId: item.productId,
+          slug: item.slug || item.productId,
+          name: item.name,
+          size: item.size || 'Único',
+          qty: item.qty,
+          unitPrice: Math.round(item.price),
+          discountPercent: Math.round(item.discountPercent ?? 0),
+          imageUrl: item.imageUrl ?? '',
+        })),
         subtotal,
         discountAmount,
+        couponCode,
         shippingCost,
-        total,
-      } = computeOrderTotals({
-        lineTotals: cart.map((item) => computeOrderLineTotal(item.price, item.qty)),
-        discountAmount: rawDiscountAmount,
-        shippingCost: rawShippingCost,
+        shippingMethod: activeShipping.method,
         isQuote,
-      });
-      const couponCode = discountAmount > 0 && appliedCoupon ? appliedCoupon.code : '';
+        total,
+        customerNotes: (options?.customerNotes ?? '').trim().slice(0, 500),
+      };
 
       try {
-        let validatedOrder: ValidatedOrderPayload | undefined;
-        const orderId = await createOrderRecord({
-          userId: user.uid,
-          customerEmail: user.email,
-          customerName:
-            (shippingPayload.fullName ?? '').trim() ||
-            user.displayName?.trim() ||
-            user.email.split('@')[0] ||
-            'Cliente',
-          customerPhone: (shippingPayload.phone ?? '').trim(),
-          items: cart.map((item) => ({
-            productId: item.productId,
-            slug: item.slug,
-            name: item.name,
-            size: item.size || 'Único',
-            qty: item.qty,
-            unitPrice: item.price,
-            discountPercent: item.discountPercent ?? 0,
-            imageUrl: item.imageUrl ?? '',
-          })),
-          subtotal,
-          discountAmount,
-          couponCode,
-          shippingMethod: activeShipping.method,
-          shippingCost,
-          isQuote,
-          shipping: shippingPayload,
-          total,
-          customerNotes: (options?.customerNotes ?? '').trim().slice(0, 500),
-          onValidated: (order) => {
-            validatedOrder = order;
+        const idToken = await user.getIdToken();
+        const res = await fetch('/api/orders/validate', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
           },
+          body: JSON.stringify(payload),
         });
-        return { orderId, order: validatedOrder };
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok || !body?.valid || !body?.order) {
+          return {
+            code: `http-${res.status}`,
+            error:
+              typeof body?.error === 'string'
+                ? body.error
+                : 'No pudimos validar el pedido en el servidor.',
+          };
+        }
+
+        const validated = body.order;
+        const verifiedUserId =
+          typeof body.userId === 'string' && body.userId.trim() ? body.userId.trim() : user.uid;
+        const verifiedEmail =
+          typeof body.customerEmail === 'string' && body.customerEmail.trim()
+            ? body.customerEmail.trim()
+            : user.email;
+        const orderId = await createOrderRecord({
+          userId: verifiedUserId,
+          customerEmail: verifiedEmail,
+          customerName:
+            activeShipping.fullName.trim() ||
+            user.displayName?.trim() ||
+            verifiedEmail.split('@')[0] ||
+            'Cliente',
+          customerPhone: activeShipping.phone.trim(),
+          items: validated.items,
+          subtotal: validated.subtotal,
+          discountAmount: validated.discountAmount,
+          couponCode: validated.couponCode,
+          shippingMethod: validated.shippingMethod,
+          shippingCost: validated.shippingCost,
+          isQuote: validated.isQuote,
+          shipping: {
+            postalCode: activeShipping.postalCode,
+            fullName: activeShipping.fullName,
+            dni: activeShipping.dni,
+            phone: activeShipping.phone,
+            province: activeShipping.province,
+            city: activeShipping.city,
+            address: activeShipping.address,
+            branch: activeShipping.branch,
+          },
+          total: validated.total,
+          customerNotes: validated.customerNotes,
+        });
+        return { orderId };
       } catch (err) {
         let code: string | undefined =
           typeof err === 'object' && err !== null && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
@@ -893,7 +862,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
         submittingOrderRef.current = false;
       }
     },
-    [appliedCoupon, cart, cartCount, cartTotal, couponEvaluation, shippingDetails, user]
+    [appliedCoupon, cart, cartTotal, couponEvaluation, shippingDetails, user]
   );
 
   return (

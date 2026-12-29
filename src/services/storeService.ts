@@ -53,24 +53,16 @@ import {
   resolveProductColorHex,
   sanitizeColorName,
 } from '../lib/colorVariants';
-import {
-  SHIPPING_MAX_PRICE,
-  sanitizeShippingRates,
-} from '../lib/shippingRates';
-import { isValidGoogleMapsUrl } from '../lib/googleMaps';
+import { sanitizeShippingRates } from '../lib/shippingRates';
 import { isValidCouponCode, normalizeCouponCode } from '../lib/coupons';
 import {
   aggregateOrderItemQuantities,
   canTransitionOrderStatus,
   computeInventoryTransition,
-  computeOrderLineTotal,
-  computeOrderTotals,
   normalizeInventoryState,
   sanitizeInventoryValues,
-  type OrderValidationResult,
+  validateOrderPayload,
 } from '../lib/rbac';
-import { CLOUDINARY_ASSET_FOLDER, CLOUDINARY_CLOUD_NAME } from '../lib/cloudinary';
-import { sanitizeAndValidateProductImages } from '../lib/cloudinaryUrl.ts';
 import {
   DEFAULT_STORE_SETTINGS,
   type Category,
@@ -89,9 +81,7 @@ import {
   type ProductSize,
   type ProductSpec,
   type Promo,
-  type SellerPickup,
   type ShippingMethodKey,
-  type ShippingZone,
   type StoreSettings,
   type UserProfile,
   type UserRole,
@@ -379,39 +369,7 @@ function mapSettingsData(d: Record<string, unknown>): StoreSettings {
     shippingRates: sanitizeShippingRates(d.shippingRates),
     correoEnabled: d.correoEnabled !== false,
     andreaniEnabled: d.andreaniEnabled !== false,
-    sellerPickup: mapSellerPickupData(d.sellerPickup),
   };
-}
-
-function mapSellerPickupData(raw: unknown): SellerPickup {
-  if (!raw || typeof raw !== 'object') {
-    return { enabled: false, address: '', mapsUrl: '' };
-  }
-  const p = raw as Record<string, unknown>;
-  const address = typeof p.address === 'string' ? p.address.trim().slice(0, 200) : '';
-  const rawMapsUrl = typeof p.mapsUrl === 'string' ? p.mapsUrl.trim().slice(0, 1000) : '';
-  const mapsUrl = rawMapsUrl && isValidGoogleMapsUrl(rawMapsUrl) ? rawMapsUrl : '';
-  const enabled = p.enabled === true && address.length > 0 && mapsUrl.length > 0;
-  return { enabled, address, mapsUrl };
-}
-
-function mapShippingZoneData(id: string, d: Record<string, unknown>): ShippingZone {
-  const rawCost =
-    typeof d.cost === 'number' && Number.isFinite(d.cost) ? Math.round(d.cost) : 0;
-  return {
-    id,
-    name: typeof d.name === 'string' ? d.name.trim().slice(0, FIELD_LIMITS.shippingZoneName) : '',
-    cost: Math.min(SHIPPING_MAX_PRICE, Math.max(0, rawCost)),
-    active: d.active === true,
-  };
-}
-
-function mapShippingZone(snap: QueryDocumentSnapshot<DocumentData>): ShippingZone {
-  return mapShippingZoneData(snap.id, snap.data());
-}
-
-function sortShippingZones(list: ShippingZone[]): ShippingZone[] {
-  return [...list].sort((a, b) => a.name.localeCompare(b.name, 'es'));
 }
 
 function sortProducts(list: Product[]): Product[] {
@@ -499,23 +457,6 @@ export async function getPublicCategories(): Promise<Category[]> {
     return await withTransientRetry(async () => {
       const snap = await getDocs(q);
       return sortCategories(snap.docs.map(mapCategory));
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
-  }
-}
-
-export async function getPublicShippingZones(): Promise<ShippingZone[]> {
-  const path = 'shippingZones';
-  try {
-    const q = query(
-      collection(db, path),
-      where('active', '==', true),
-      limit(100)
-    );
-    return await withTransientRetry(async () => {
-      const snap = await getDocs(q);
-      return sortShippingZones(snap.docs.map(mapShippingZone));
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
@@ -709,33 +650,6 @@ export function subscribePublicSettings(
   );
 }
 
-export function subscribePublicShippingZones(
-  onData: (zones: ShippingZone[]) => void,
-  onError?: (error: unknown) => void
-): () => void {
-  const path = 'shippingZones';
-  const q = rtQuery(
-    rtCollection(realtimeDb, path),
-    rtWhere('active', '==', true),
-    rtLimit(100)
-  );
-  return onSnapshot(
-    q,
-    (snap) => {
-      const next = sortShippingZones(
-        snap.docs.map((docSnap) =>
-          mapShippingZoneData(docSnap.id, docSnap.data() as Record<string, unknown>)
-        )
-      );
-      onData(next);
-    },
-    (error) => {
-      console.error('Firestore Error (onSnapshot shippingZones):', error);
-      onError?.(error);
-    }
-  );
-}
-
 /* ==================== ADMIN READS ==================== */
 
 export async function getAllCategoriesAdmin(): Promise<Category[]> {
@@ -835,14 +749,13 @@ function sanitizeProductPayload(input: ProductInput) {
         Math.max(0, Math.round(Number.isFinite(s.stock) ? s.stock : 0))
       ),
     }));
-  const imageValidationOpts = {
-    cloudName: CLOUDINARY_CLOUD_NAME,
-    assetFolder: CLOUDINARY_ASSET_FOLDER,
-    maxImages: FIELD_LIMITS.productMaxImages,
-    maxUrlLength: FIELD_LIMITS.imageUrl,
-    maxPublicIdLength: FIELD_LIMITS.imagePublicId,
-  };
-  const images = sanitizeAndValidateProductImages(input.images, imageValidationOpts);
+  const images = input.images
+    .filter((img) => isValidHttpsUrl(img.secureUrl))
+    .slice(0, FIELD_LIMITS.productMaxImages)
+    .map((img) => ({
+      secureUrl: img.secureUrl.trim().slice(0, FIELD_LIMITS.imageUrl),
+      publicId: img.publicId.trim().slice(0, FIELD_LIMITS.imagePublicId),
+    }));
 
   const colorVariants = Array.isArray(input.colorVariants)
     ? input.colorVariants
@@ -855,7 +768,13 @@ function sanitizeProductPayload(input: ProductInput) {
             color: cleanColor,
             ...(resolvedHex ? { hex: resolvedHex } : {}),
             stock: Math.min(FIELD_LIMITS.sizeMaxStock, Math.max(0, Math.round(Number.isFinite(cv.stock) ? cv.stock : 0))),
-            images: sanitizeAndValidateProductImages(cv.images ?? [], imageValidationOpts),
+            images: (cv.images ?? [])
+              .filter((img) => isValidHttpsUrl(img.secureUrl))
+              .slice(0, FIELD_LIMITS.productMaxImages)
+              .map((img) => ({
+                secureUrl: img.secureUrl.trim().slice(0, FIELD_LIMITS.imageUrl),
+                publicId: img.publicId.trim().slice(0, FIELD_LIMITS.imagePublicId),
+              })),
           };
         })
         .filter((cv) => cv.color.length > 0)
@@ -1075,72 +994,6 @@ export async function deleteCategoryAdmin(categoryId: string): Promise<void> {
   const path = `categories/${categoryId}`;
   try {
     await deleteDoc(doc(db, 'categories', categoryId));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
-  }
-}
-
-export type ShippingZoneInput = Omit<ShippingZone, 'id'>;
-
-function sanitizeShippingZonePayload(input: ShippingZoneInput): ShippingZoneInput {
-  const name = (typeof input.name === 'string' ? input.name : '')
-    .trim()
-    .slice(0, FIELD_LIMITS.shippingZoneName);
-  if (!name) {
-    throw new Error('Ingresá el nombre de la zona (pueblo o ciudad de Misiones).');
-  }
-  const rawCost = Number(input.cost);
-  if (!Number.isInteger(rawCost) || rawCost < 0 || rawCost > SHIPPING_MAX_PRICE) {
-    throw new Error(
-      `El costo de envío debe ser un número entero entre 0 y ${SHIPPING_MAX_PRICE}.`
-    );
-  }
-  return {
-    name,
-    cost: rawCost,
-    active: Boolean(input.active),
-  };
-}
-
-export async function getAllShippingZonesAdmin(): Promise<ShippingZone[]> {
-  const path = 'shippingZones';
-  try {
-    const q = query(collection(db, path), limit(200));
-    const snap = await getDocs(q);
-    return sortShippingZones(snap.docs.map(mapShippingZone));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
-  }
-}
-
-export async function createShippingZoneAdmin(input: ShippingZoneInput): Promise<string> {
-  const path = 'shippingZones';
-  const payload = sanitizeShippingZonePayload(input);
-  try {
-    const ref = await addDoc(collection(db, path), payload);
-    return ref.id;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
-  }
-}
-
-export async function updateShippingZoneAdmin(
-  zoneId: string,
-  input: ShippingZoneInput
-): Promise<void> {
-  const path = `shippingZones/${zoneId}`;
-  const payload = sanitizeShippingZonePayload(input);
-  try {
-    await updateDoc(doc(db, 'shippingZones', zoneId), payload);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
-  }
-}
-
-export async function deleteShippingZoneAdmin(zoneId: string): Promise<void> {
-  const path = `shippingZones/${zoneId}`;
-  try {
-    await deleteDoc(doc(db, 'shippingZones', zoneId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -1515,7 +1368,7 @@ export async function saveStoreSettingsAdmin(input: StoreSettings): Promise<void
     .trim()
     .slice(0, FIELD_LIMITS.whatsappNumber);
 
-  const payload: Partial<StoreSettings> = {
+  const payload: StoreSettings = {
     whatsappNumber: normalizeSpace,
     defaultThemeColor: normalizeHex(input.defaultThemeColor, DEFAULT_STORE_SETTINGS.defaultThemeColor),
     priceColor: normalizeHex(
@@ -1541,95 +1394,14 @@ export async function saveStoreSettingsAdmin(input: StoreSettings): Promise<void
     tiktokUrl: sanitizeOptionalHttps(input.tiktokUrl),
     termsText: (input.termsText ?? '').slice(0, FIELD_LIMITS.termsText),
     shippingRates: sanitizeShippingRates(input.shippingRates),
-    ...(input.correoEnabled !== undefined ? { correoEnabled: Boolean(input.correoEnabled) } : {}),
-    ...(input.andreaniEnabled !== undefined
-      ? { andreaniEnabled: Boolean(input.andreaniEnabled) }
-      : {}),
+    correoEnabled: input.correoEnabled !== false,
+    andreaniEnabled: input.andreaniEnabled !== false,
   };
   try {
     if (auth.currentUser) {
       await auth.currentUser.getIdToken();
     }
     await setDoc(doc(db, 'settings', 'store'), payload, { merge: true });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
-  }
-}
-
-export async function saveCarrierAvailabilityAdmin(
-  carrier: 'correoEnabled' | 'andreaniEnabled',
-  enabled: boolean
-): Promise<void> {
-  const path = 'settings/store';
-  const nextValue = Boolean(enabled);
-  try {
-    if (auth.currentUser) {
-      await auth.currentUser.getIdToken();
-    }
-    const ref = doc(db, 'settings', 'store');
-    const snap = await getDoc(ref);
-    if (!snap.exists()) {
-      await setDoc(
-        ref,
-        {
-          whatsappNumber: DEFAULT_STORE_SETTINGS.whatsappNumber,
-          defaultThemeColor: DEFAULT_STORE_SETTINGS.defaultThemeColor,
-          [carrier]: nextValue,
-        },
-        { merge: true }
-      );
-    } else {
-      await setDoc(ref, { [carrier]: nextValue }, { merge: true });
-    }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
-  }
-}
-
-export async function saveSellerPickupAdmin(pickup: SellerPickup): Promise<void> {
-  const path = 'settings/store';
-  const enabled = Boolean(pickup.enabled);
-  const address = (typeof pickup.address === 'string' ? pickup.address : '').trim().slice(0, 200);
-  const mapsUrl = (typeof pickup.mapsUrl === 'string' ? pickup.mapsUrl : '').trim().slice(0, 1000);
-
-  if (enabled) {
-    if (!address) {
-      throw new Error('Ingresá la dirección del punto de retiro para habilitar esta opción.');
-    }
-    if (!mapsUrl || !isValidGoogleMapsUrl(mapsUrl)) {
-      throw new Error(
-        'Ingresá un enlace válido de Google Maps (https) para habilitar el retiro.'
-      );
-    }
-  } else if (mapsUrl && !isValidGoogleMapsUrl(mapsUrl)) {
-    throw new Error('El enlace de Google Maps debe ser una URL válida de Google Maps (https).');
-  }
-
-  const cleanPickup: SellerPickup = {
-    enabled,
-    address,
-    mapsUrl,
-  };
-
-  try {
-    if (auth.currentUser) {
-      await auth.currentUser.getIdToken();
-    }
-    const ref = doc(db, 'settings', 'store');
-    const snap = await getDoc(ref);
-    if (!snap.exists()) {
-      await setDoc(
-        ref,
-        {
-          whatsappNumber: DEFAULT_STORE_SETTINGS.whatsappNumber,
-          defaultThemeColor: DEFAULT_STORE_SETTINGS.defaultThemeColor,
-          sellerPickup: cleanPickup,
-        },
-        { merge: true }
-      );
-    } else {
-      await setDoc(ref, { sellerPickup: cleanPickup }, { merge: true });
-    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -1762,8 +1534,6 @@ const VALID_SHIPPING_METHOD_SET = new Set<ShippingMethodKey>([
   'correoSucursal',
   'andreaniDomicilio',
   'andreaniSucursal',
-  'envioZona',
-  'retiroVendedor',
   'coordinar',
 ]);
 
@@ -1799,27 +1569,6 @@ function mapOrderData(id: string, d: Record<string, unknown>): Order {
     city: typeof rawShipping.city === 'string' ? rawShipping.city : '',
     address: typeof rawShipping.address === 'string' ? rawShipping.address : '',
     branch: typeof rawShipping.branch === 'string' ? rawShipping.branch : '',
-    ...(typeof rawShipping.firstName === 'string' ? { firstName: rawShipping.firstName } : {}),
-    ...(typeof rawShipping.lastName === 'string' ? { lastName: rawShipping.lastName } : {}),
-    ...(typeof rawShipping.street === 'string' ? { street: rawShipping.street } : {}),
-    ...(typeof rawShipping.streetNumber === 'string'
-      ? { streetNumber: rawShipping.streetNumber }
-      : {}),
-    ...(typeof rawShipping.floorApt === 'string' ? { floorApt: rawShipping.floorApt } : {}),
-    ...(typeof rawShipping.neighborhood === 'string'
-      ? { neighborhood: rawShipping.neighborhood }
-      : {}),
-    ...(typeof rawShipping.references === 'string' ? { references: rawShipping.references } : {}),
-    ...(typeof rawShipping.shippingZoneId === 'string'
-      ? { shippingZoneId: rawShipping.shippingZoneId }
-      : {}),
-    ...(typeof rawShipping.shippingZoneName === 'string'
-      ? { shippingZoneName: rawShipping.shippingZoneName }
-      : {}),
-    ...(typeof rawShipping.mapsUrl === 'string' ? { mapsUrl: rawShipping.mapsUrl } : {}),
-    ...(typeof rawShipping.pickupAddress === 'string'
-      ? { pickupAddress: rawShipping.pickupAddress }
-      : {}),
   };
 
   const rawStatus = typeof d.status === 'string' ? (d.status as OrderStatus) : 'pending';
@@ -1862,193 +1611,79 @@ function mapOrderData(id: string, d: Record<string, unknown>): Order {
   };
 }
 
-export type ValidatedOrderPayload = NonNullable<OrderValidationResult['sanitized']>;
-
 export interface CreateOrderInput {
   userId: string;
   customerEmail: string;
   customerName: string;
   customerPhone: string;
-  items: Array<Pick<OrderItem, 'productId' | 'size' | 'qty'> & Partial<OrderItem>>;
-  subtotal?: number;
-  discountAmount?: number;
+  items: OrderItem[];
+  subtotal: number;
+  discountAmount: number;
   couponCode: string;
   shippingMethod: ShippingMethodKey;
-  shippingCost?: number;
-  isQuote?: boolean;
+  shippingCost: number;
+  isQuote: boolean;
   shipping: OrderShippingSummary;
-  total?: number;
+  total: number;
   customerNotes: string;
-  onValidated?: (order: ValidatedOrderPayload) => void;
 }
 
 export async function createOrderRecord(input: CreateOrderInput): Promise<string> {
   const path = 'orders';
-  const currentUser = auth.currentUser;
-  if (!currentUser) {
-    throw new Error(
-      JSON.stringify({
-        code: 'unauthenticated',
-        error: 'Iniciá sesión con Google para confirmar el pedido.',
-      })
-    );
+  const validation = validateOrderPayload({
+    items: input.items,
+    subtotal: input.subtotal,
+    discountAmount: input.discountAmount,
+    couponCode: input.couponCode,
+    shippingCost: input.shippingCost,
+    shippingMethod: input.shippingMethod,
+    isQuote: input.isQuote,
+    total: input.total,
+    customerNotes: input.customerNotes,
+  });
+
+  if (!validation.valid || !validation.sanitized) {
+    throw new Error(validation.errors[0] ?? 'Datos del pedido inválidos.');
   }
 
-  let idToken: string;
-  try {
-    idToken = await currentUser.getIdToken();
-  } catch {
-    throw new Error(
-      JSON.stringify({
-        code: 'unauthenticated',
-        error: 'No pudimos verificar tu sesión. Volvé a iniciar sesión e intentá de nuevo.',
-      })
-    );
-  }
-
-  const trimLimit = (value: unknown, maxLen: number): string =>
-    typeof value === 'string' ? value.trim().slice(0, maxLen) : '';
-  const cleanFirstName = trimLimit(input.shipping.firstName, 120);
-  const cleanLastName = trimLimit(input.shipping.lastName, 120);
-  const cleanStreet = trimLimit(input.shipping.street, 120);
-  const cleanStreetNumber = trimLimit(input.shipping.streetNumber, 120);
-  const cleanFloorApt = trimLimit(input.shipping.floorApt, 120);
-  const cleanNeighborhood = trimLimit(input.shipping.neighborhood, 120);
-  const cleanReferences = trimLimit(input.shipping.references, 200);
-  const cleanShippingZoneId = trimLimit(input.shipping.shippingZoneId, 120);
-  const cleanShippingZoneName = trimLimit(input.shipping.shippingZoneName, 120);
-  const cleanMapsUrl = trimLimit(input.shipping.mapsUrl, 1000);
-  const cleanPickupAddress = trimLimit(input.shipping.pickupAddress, 200);
-
+  const s = validation.sanitized;
   const cleanShipping: OrderShippingSummary = {
-    postalCode: trimLimit(input.shipping.postalCode, 16),
-    fullName: trimLimit(input.shipping.fullName, 120),
-    dni: trimLimit(input.shipping.dni, 24),
-    phone: trimLimit(input.shipping.phone, 40),
-    province: trimLimit(input.shipping.province, 80),
-    city: trimLimit(input.shipping.city, 80),
-    address: trimLimit(input.shipping.address, 200),
-    branch: trimLimit(input.shipping.branch, 200),
-    ...(cleanFirstName ? { firstName: cleanFirstName } : {}),
-    ...(cleanLastName ? { lastName: cleanLastName } : {}),
-    ...(cleanStreet ? { street: cleanStreet } : {}),
-    ...(cleanStreetNumber ? { streetNumber: cleanStreetNumber } : {}),
-    ...(cleanFloorApt ? { floorApt: cleanFloorApt } : {}),
-    ...(cleanNeighborhood ? { neighborhood: cleanNeighborhood } : {}),
-    ...(cleanReferences ? { references: cleanReferences } : {}),
-    ...(cleanShippingZoneId ? { shippingZoneId: cleanShippingZoneId } : {}),
-    ...(cleanShippingZoneName ? { shippingZoneName: cleanShippingZoneName } : {}),
-    ...(cleanMapsUrl ? { mapsUrl: cleanMapsUrl } : {}),
-    ...(cleanPickupAddress ? { pickupAddress: cleanPickupAddress } : {}),
+    postalCode: (input.shipping.postalCode ?? '').trim().slice(0, 16),
+    fullName: (input.shipping.fullName ?? '').trim().slice(0, 120),
+    dni: (input.shipping.dni ?? '').trim().slice(0, 24),
+    phone: (input.shipping.phone ?? '').trim().slice(0, 40),
+    province: (input.shipping.province ?? '').trim().slice(0, 80),
+    city: (input.shipping.city ?? '').trim().slice(0, 80),
+    address: (input.shipping.address ?? '').trim().slice(0, 200),
+    branch: (input.shipping.branch ?? '').trim().slice(0, 200),
   };
-
-  const res = await fetch('/api/orders/validate', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${idToken}`,
-    },
-    body: JSON.stringify({
-      items: input.items.map((item) => ({
-        productId: item.productId,
-        slug: item.slug,
-        name: item.name,
-        size: item.size || 'Único',
-        qty: item.qty,
-        unitPrice: item.unitPrice,
-        discountPercent: item.discountPercent,
-        imageUrl: item.imageUrl,
-      })),
-      couponCode: input.couponCode,
-      shippingMethod: input.shippingMethod,
-      shippingCost: input.shippingCost ?? 0,
-      shippingProvince: cleanShipping.province ?? '',
-      shipping: cleanShipping,
-      isQuote: input.isQuote === true,
-      customerNotes: (input.customerNotes ?? '').trim().slice(0, 500),
-    }),
-  });
-
-  const body = (await res.json().catch(() => ({}))) as {
-    valid?: boolean;
-    error?: string;
-    userId?: string;
-    customerEmail?: string;
-    order?: ValidatedOrderPayload;
-  };
-
-  if (!res.ok || !body?.valid || !body?.order) {
-    throw new Error(
-      JSON.stringify({
-        code: `http-${res.status}`,
-        error:
-          typeof body?.error === 'string' && body.error.trim()
-            ? body.error.trim()
-            : 'No pudimos validar el pedido en el servidor.',
-      })
-    );
-  }
-
-  const s = body.order;
-  // Canonical discount model: unitPrice is already net of item.discountPercent, so
-  // lineTotal == unitPrice * qty and discountAmount holds only the order-level coupon discount.
-  const verifiedLineTotals = s.items.map((item) => computeOrderLineTotal(item.unitPrice, item.qty));
-  const itemsMatchFormula = s.items.every((item, idx) => item.lineTotal === verifiedLineTotals[idx]);
-  const expectedTotals = computeOrderTotals({
-    lineTotals: verifiedLineTotals,
-    discountAmount: s.discountAmount,
-    shippingCost: s.shippingCost,
-    isQuote: s.isQuote,
-  });
-  if (
-    !itemsMatchFormula ||
-    s.subtotal !== expectedTotals.subtotal ||
-    s.discountAmount !== expectedTotals.discountAmount ||
-    s.total !== expectedTotals.total
-  ) {
-    throw new Error(
-      JSON.stringify({
-        code: 'invalid-totals',
-        error: 'Los totales devueltos por el servidor no coinciden con la fórmula vigente.',
-      })
-    );
-  }
-
-  const verifiedUserId =
-    typeof body.userId === 'string' && body.userId.trim()
-      ? body.userId.trim()
-      : currentUser.uid || input.userId;
-  const verifiedEmail =
-    typeof body.customerEmail === 'string' && body.customerEmail.trim()
-      ? body.customerEmail.trim()
-      : currentUser.email?.trim() || input.customerEmail.trim();
-
-  const savedShipping: OrderShippingSummary = s.shipping ?? cleanShipping;
 
   try {
+    if (auth.currentUser) {
+      await auth.currentUser.getIdToken();
+    }
     const ref = await addDoc(collection(db, path), {
-      userId: verifiedUserId,
-      customerEmail: verifiedEmail.slice(0, 200),
+      userId: input.userId,
+      customerEmail: input.customerEmail.trim().slice(0, 200),
       customerName: (input.customerName.trim() || 'Cliente').slice(0, 120),
       customerPhone: input.customerPhone.trim().slice(0, 40),
       status: 'pending' as OrderStatus,
       inventoryState: 'none',
       items: s.items,
-      subtotal: expectedTotals.subtotal,
-      discountAmount: expectedTotals.discountAmount,
+      subtotal: s.subtotal,
+      discountAmount: s.discountAmount,
       couponCode: s.couponCode,
       shippingMethod: s.shippingMethod as ShippingMethodKey,
-      shippingCost: expectedTotals.shippingCost,
+      shippingCost: s.shippingCost,
       isQuote: s.isQuote,
-      shipping: savedShipping,
-      total: expectedTotals.total,
+      shipping: cleanShipping,
+      total: s.total,
       currency: 'ARS',
       customerNotes: s.customerNotes,
       adminNotes: '',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
-    input.onValidated?.(s);
     return ref.id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);

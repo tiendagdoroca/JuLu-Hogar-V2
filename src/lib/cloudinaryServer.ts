@@ -1,28 +1,8 @@
 import crypto from 'node:crypto';
-import {
-  ALLOWED_CLOUDINARY_EXTENSIONS,
-  DEFAULT_CLOUDINARY_ASSET_FOLDER,
-  DEFAULT_CLOUDINARY_CLOUD_NAME,
-  DEFAULT_CLOUDINARY_UPLOAD_PRESET,
-  isAllowedCloudinaryUrl,
-  isAllowedProductImageRecord,
-  isValidProductPublicId,
-  isValidPublicId,
-  sanitizeAndValidateProductImages,
-} from './cloudinaryUrl.ts';
 
-export {
-  ALLOWED_CLOUDINARY_EXTENSIONS,
-  DEFAULT_CLOUDINARY_ASSET_FOLDER,
-  DEFAULT_CLOUDINARY_CLOUD_NAME,
-  DEFAULT_CLOUDINARY_UPLOAD_PRESET,
-  isAllowedCloudinaryUrl,
-  isAllowedProductImageRecord,
-  isValidProductPublicId,
-  isValidPublicId,
-  sanitizeAndValidateProductImages,
-};
-
+export const DEFAULT_CLOUDINARY_CLOUD_NAME = 'dm6vbfbnf';
+export const DEFAULT_CLOUDINARY_UPLOAD_PRESET = 'images_JuLuprincipal';
+export const DEFAULT_CLOUDINARY_ASSET_FOLDER = 'images_JuLuCargamarta';
 export const MAX_CLOUDINARY_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
 
 export const ALLOWED_CLOUDINARY_MIME_TYPES = new Set([
@@ -33,6 +13,15 @@ export const ALLOWED_CLOUDINARY_MIME_TYPES = new Set([
   'image/gif',
 ]);
 
+export const ALLOWED_CLOUDINARY_EXTENSIONS = new Set([
+  '.jpg',
+  '.jpeg',
+  '.png',
+  '.webp',
+  '.avif',
+  '.gif',
+]);
+
 const MIME_TO_EXTENSIONS: Record<string, readonly string[]> = {
   'image/jpeg': ['.jpg', '.jpeg'],
   'image/png': ['.png'],
@@ -41,6 +30,7 @@ const MIME_TO_EXTENSIONS: Record<string, readonly string[]> = {
   'image/gif': ['.gif'],
 };
 
+const VALID_PUBLIC_ID_RE = /^[a-zA-Z0-9_./-]{1,300}$/;
 const VALID_CLOUD_NAME_RE = /^[a-z0-9_-]{1,80}$/i;
 
 export interface CloudinaryServerConfig {
@@ -93,6 +83,30 @@ export function getCloudinaryServerConfig(
     missingSecrets,
     signedReady: missingSecrets.length === 0,
   };
+}
+
+export function isValidPublicId(publicId: unknown): publicId is string {
+  if (typeof publicId !== 'string') return false;
+  const trimmed = publicId.trim();
+  if (!VALID_PUBLIC_ID_RE.test(trimmed)) return false;
+  if (trimmed.startsWith('/') || trimmed.endsWith('/')) return false;
+  if (trimmed.includes('..') || trimmed.includes('//')) return false;
+  return true;
+}
+
+export function isAllowedCloudinaryUrl(
+  url: unknown,
+  cloudName: string = DEFAULT_CLOUDINARY_CLOUD_NAME
+): boolean {
+  if (typeof url !== 'string') return false;
+  try {
+    const parsed = new URL(url.trim());
+    if (parsed.protocol !== 'https:') return false;
+    if (parsed.hostname !== 'res.cloudinary.com') return false;
+    return parsed.pathname.startsWith(`/${cloudName}/image/upload/`);
+  } catch {
+    return false;
+  }
 }
 
 export function signCloudinaryParams(

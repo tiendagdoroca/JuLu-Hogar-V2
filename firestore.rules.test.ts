@@ -17,12 +17,11 @@ describe('Firestore security rules static & policy invariants', () => {
     assert.equal(rules.includes('brdropshippingmisiones@gmail.com'), false);
   });
 
-  it('declares all 10 required collections', () => {
+  it('declares all 9 required collections', () => {
     for (const col of [
       'users',
       'products',
       'categories',
-      'shippingZones',
       'orders',
       'carts',
       'inventory',
@@ -54,8 +53,6 @@ describe('Firestore security rules static & policy invariants', () => {
     assert.match(ordersBlock, /request\.resource\.data\.status\s*==\s*'cancelled'/);
     assert.match(ordersBlock, /isValidAdminOrderTransition\(resource\.data\.status,\s*request\.resource\.data\.status\)/);
     assert.match(ordersBlock, /allow delete:\s*if false;/);
-    assert.match(rules, /item\.lineTotal\s*==\s*item\.unitPrice\s*\*\s*item\.qty/);
-    assert.match(rules, /data\.couponCode\.size\(\)\s*>\s*0\s*\|\|\s*data\.discountAmount\s*==\s*0/);
     assert.match(rules, /data\.total\s*==\s*data\.subtotal\s*-\s*data\.discountAmount\s*\+\s*data\.shippingCost/);
   });
 
@@ -119,64 +116,5 @@ describe('Firestore security rules static & policy invariants', () => {
     assert.match(colorVariantFn, /isValidHexColor\(entry\.hex\)/);
     assert.match(productFn, /data\.colors\.size\(\)\s*<=\s*50/);
     assert.equal(productFn.includes('isValidColorVariantEntry'), false);
-  });
-
-  it('protects shippingZones and sellerPickup and restricts new orders to Misiones without coordinar', () => {
-    const zonesBlock = rules.slice(
-      rules.indexOf('match /shippingZones/{zoneId}'),
-      rules.indexOf('match /orders/{orderId}')
-    );
-    assert.match(zonesBlock, /allow get:\s*if isValidId\(zoneId\)\s*&&\s*\(isAdmin\(\)\s*\|\|\s*resource\.data\.active == true\);/);
-    assert.match(zonesBlock, /allow list:\s*if isAdmin\(\)\s*\|\|\s*resource\.data\.active == true;/);
-    assert.match(zonesBlock, /allow create:\s*if isAdmin\(\)/);
-    assert.match(zonesBlock, /allow update:\s*if isAdmin\(\)/);
-    assert.match(zonesBlock, /allow delete:\s*if isAdmin\(\)\s*&&\s*isValidId\(zoneId\);/);
-
-    assert.match(rules, /function isValidShippingZone\(data\)/);
-    assert.match(rules, /data\.cost is int && data\.cost >= 0 && data\.cost <= 10000000/);
-
-    const settingsBlock = rules.slice(rules.indexOf('match /settings/{settingId}'));
-    assert.match(rules, /function isValidSellerPickup\(p\)/);
-    assert.match(settingsBlock, /'sellerPickup'/);
-
-    const shippingMethodFn = rules.slice(
-      rules.indexOf('function isValidShippingMethod(method)'),
-      rules.indexOf('function isValidOrderItem(item)')
-    );
-    assert.match(shippingMethodFn, /'envioZona'/);
-    assert.match(shippingMethodFn, /'retiroVendedor'/);
-
-    const ordersBlock = rules.slice(
-      rules.indexOf('match /orders/{orderId}'),
-      rules.indexOf('match /carts/{uid}')
-    );
-    const createPart = ordersBlock.slice(0, ordersBlock.indexOf('allow update:'));
-    const updatePart = ordersBlock.slice(ordersBlock.indexOf('allow update:'));
-    assert.match(createPart, /isValidNewOrderDelivery\(request\.resource\.data\)/);
-    assert.equal(updatePart.includes('isValidNewOrderDelivery'), false);
-
-    assert.match(rules, /data\.shippingMethod != 'coordinar'/);
-    assert.match(rules, /data\.shipping\.province == 'Misiones'/);
-    assert.match(rules, /get\(settingsPath\)\.data\.correoEnabled != false/);
-    assert.match(rules, /get\(settingsPath\)\.data\.andreaniEnabled != false/);
-    assert.match(rules, /get\(settingsPath\)\.data\.sellerPickup\.enabled == true/);
-    assert.match(rules, /s\.pickupAddress == get\(settingsPath\)\.data\.sellerPickup\.address/);
-    assert.match(rules, /s\.mapsUrl == get\(settingsPath\)\.data\.sellerPickup\.mapsUrl/);
-    assert.match(rules, /s\.city == get\(\/databases\/\$\(database\)\/documents\/shippingZones\/\$\(s\.shippingZoneId\)\)\.data\.name/);
-    assert.match(rules, /s\.shippingZoneName == get\(\/databases\/\$\(database\)\/documents\/shippingZones\/\$\(s\.shippingZoneId\)\)\.data\.name/);
-    assert.match(rules, /data\.shippingCost == get\(\/databases\/\$\(database\)\/documents\/shippingZones\/\$\(s\.shippingZoneId\)\)\.data\.cost/);
-
-    const mapsMatch = rules.match(/function isValidGoogleMapsUrl\(url\)[\s\S]*?url\.matches\('([^']+)'\)/);
-    assert.ok(mapsMatch, 'missing isValidGoogleMapsUrl regex');
-    const mapsRegex = new RegExp(mapsMatch[1].replace(/\\\\/g, '\\'));
-    assert.equal(mapsRegex.test('https://www.google.com/maps/place/Posadas'), true);
-    assert.equal(mapsRegex.test('https://google.com.ar/maps?q=1'), true);
-    assert.equal(mapsRegex.test('https://maps.google.com/?q=Posadas'), true);
-    assert.equal(mapsRegex.test('https://maps.app.goo.gl/abc123'), true);
-    assert.equal(mapsRegex.test('https://goo.gl/maps/abc123'), true);
-    assert.equal(mapsRegex.test('http://maps.google.com/?q=Posadas'), false);
-    assert.equal(mapsRegex.test('javascript:alert(1)'), false);
-    assert.equal(mapsRegex.test('https://evil.com/maps'), false);
-    assert.equal(mapsRegex.test('https://www.google.com/search?q=posadas'), false);
   });
 });

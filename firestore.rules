@@ -22,12 +22,6 @@ service cloud.firestore {
       return url is string && url.size() <= 1000 && url.matches('^(https://.*)?$');
     }
 
-    function isValidGoogleMapsUrl(url) {
-      return url is string
-        && url.size() <= 1000
-        && url.matches('^https://((www\\.)?google\\.com(\\.ar)?/maps([/?#].*)?|maps\\.google\\.com([/?#].*)?|maps\\.app\\.goo\\.gl/.+|goo\\.gl/maps/.+)$');
-    }
-
     function incoming() {
       return request.resource.data;
     }
@@ -241,16 +235,6 @@ service cloud.firestore {
         && (!('parentId' in data) || data.parentId == null || isValidId(data.parentId));
     }
 
-    /* ==================== SHIPPING ZONES ==================== */
-
-    function isValidShippingZone(data) {
-      return data.keys().hasAll(['name', 'cost', 'active'])
-        && data.keys().hasOnly(['name', 'cost', 'active'])
-        && data.name is string && data.name.size() > 0 && data.name.size() <= 80
-        && data.cost is int && data.cost >= 0 && data.cost <= 10000000
-        && data.active is bool;
-    }
-
     /* ==================== ORDERS ==================== */
 
     function isValidOrderStatus(status) {
@@ -274,23 +258,17 @@ service cloud.firestore {
         'correoSucursal',
         'andreaniDomicilio',
         'andreaniSucursal',
-        'envioZona',
-        'retiroVendedor',
         'coordinar'
       ];
     }
 
-    // Canonical Pricing & Discount Model (Single Source of Truth):
-    // - item.unitPrice is already the net unit price after applying item.discountPercent (product/promo).
-    // - item.discountPercent (0..90) is stored as informational metadata and never applied twice.
-    // - item.lineTotal == item.unitPrice * item.qty; order.discountAmount is strictly the order-level coupon discount.
     function isValidOrderItem(item) {
       return item is map
-        && item.keys().size() == 9
+        && item.size() == 9
         && isValidId(item.productId)
         && item.slug is string && item.slug.size() <= 120
         && item.name is string && item.name.size() > 0 && item.name.size() <= 120
-        && item['size'] is string && item['size'].size() > 0 && item['size'].size() <= 24
+        && item.size is string && item.size.size() > 0 && item.size.size() <= 24
         && item.qty is number && item.qty >= 1 && item.qty <= 100
         && item.unitPrice is number && item.unitPrice >= 0 && item.unitPrice <= 100000000
         && item.discountPercent is number && item.discountPercent >= 0 && item.discountPercent <= 90
@@ -308,18 +286,7 @@ service cloud.firestore {
           'province',
           'city',
           'address',
-          'branch',
-          'firstName',
-          'lastName',
-          'street',
-          'streetNumber',
-          'floorApt',
-          'neighborhood',
-          'references',
-          'shippingZoneId',
-          'shippingZoneName',
-          'mapsUrl',
-          'pickupAddress'
+          'branch'
         ])
         && (!('postalCode' in s) || (s.postalCode is string && s.postalCode.size() <= 16))
         && (!('fullName' in s) || (s.fullName is string && s.fullName.size() <= 120))
@@ -328,86 +295,7 @@ service cloud.firestore {
         && (!('province' in s) || (s.province is string && s.province.size() <= 80))
         && (!('city' in s) || (s.city is string && s.city.size() <= 80))
         && (!('address' in s) || (s.address is string && s.address.size() <= 200))
-        && (!('branch' in s) || (s.branch is string && s.branch.size() <= 200))
-        && (!('firstName' in s) || (s.firstName is string && s.firstName.size() <= 120))
-        && (!('lastName' in s) || (s.lastName is string && s.lastName.size() <= 120))
-        && (!('street' in s) || (s.street is string && s.street.size() <= 120))
-        && (!('streetNumber' in s) || (s.streetNumber is string && s.streetNumber.size() <= 120))
-        && (!('floorApt' in s) || (s.floorApt is string && s.floorApt.size() <= 120))
-        && (!('neighborhood' in s) || (s.neighborhood is string && s.neighborhood.size() <= 120))
-        && (!('references' in s) || (s.references is string && s.references.size() <= 200))
-        && (!('shippingZoneId' in s) || (s.shippingZoneId is string && s.shippingZoneId.size() <= 120))
-        && (!('shippingZoneName' in s) || (s.shippingZoneName is string && s.shippingZoneName.size() <= 120))
-        && (!('mapsUrl' in s) || (s.mapsUrl is string && s.mapsUrl.size() <= 1000 && (s.mapsUrl.size() == 0 || isValidGoogleMapsUrl(s.mapsUrl))))
-        && (!('pickupAddress' in s) || (s.pickupAddress is string && s.pickupAddress.size() <= 200));
-    }
-
-    function isCarrierEnabledForOrder(method) {
-      let settingsPath = /databases/$(database)/documents/settings/store;
-      return (
-        method in ['correoDomicilio', 'correoSucursal']
-        && (
-          !exists(settingsPath)
-          || !('correoEnabled' in get(settingsPath).data)
-          || get(settingsPath).data.correoEnabled != false
-        )
-      ) || (
-        method in ['andreaniDomicilio', 'andreaniSucursal']
-        && (
-          !exists(settingsPath)
-          || !('andreaniEnabled' in get(settingsPath).data)
-          || get(settingsPath).data.andreaniEnabled != false
-        )
-      );
-    }
-
-    function isValidZoneOrderCreate(data) {
-      let s = data.shipping;
-      return data.shippingMethod == 'envioZona'
-        && data.isQuote == false
-        && 'shippingZoneId' in s
-        && isValidId(s.shippingZoneId)
-        && 'city' in s
-        && 'shippingZoneName' in s
-        && exists(/databases/$(database)/documents/shippingZones/$(s.shippingZoneId))
-        && get(/databases/$(database)/documents/shippingZones/$(s.shippingZoneId)).data.active == true
-        && data.shippingCost == get(/databases/$(database)/documents/shippingZones/$(s.shippingZoneId)).data.cost
-        && s.city == get(/databases/$(database)/documents/shippingZones/$(s.shippingZoneId)).data.name
-        && s.shippingZoneName == get(/databases/$(database)/documents/shippingZones/$(s.shippingZoneId)).data.name;
-    }
-
-    function isValidPickupOrderCreate(data) {
-      let settingsPath = /databases/$(database)/documents/settings/store;
-      let s = data.shipping;
-      return data.shippingMethod == 'retiroVendedor'
-        && data.shippingCost == 0
-        && data.isQuote == false
-        && exists(settingsPath)
-        && 'sellerPickup' in get(settingsPath).data
-        && get(settingsPath).data.sellerPickup is map
-        && 'enabled' in get(settingsPath).data.sellerPickup
-        && get(settingsPath).data.sellerPickup.enabled == true
-        && 'address' in get(settingsPath).data.sellerPickup
-        && get(settingsPath).data.sellerPickup.address is string
-        && get(settingsPath).data.sellerPickup.address.size() > 0
-        && 'mapsUrl' in get(settingsPath).data.sellerPickup
-        && get(settingsPath).data.sellerPickup.mapsUrl is string
-        && get(settingsPath).data.sellerPickup.mapsUrl.size() > 0
-        && 'pickupAddress' in s
-        && s.pickupAddress == get(settingsPath).data.sellerPickup.address
-        && 'mapsUrl' in s
-        && s.mapsUrl == get(settingsPath).data.sellerPickup.mapsUrl;
-    }
-
-    function isValidNewOrderDelivery(data) {
-      return data.shippingMethod != 'coordinar'
-        && 'province' in data.shipping
-        && data.shipping.province == 'Misiones'
-        && (
-          isCarrierEnabledForOrder(data.shippingMethod)
-          || isValidZoneOrderCreate(data)
-          || isValidPickupOrderCreate(data)
-        );
+        && (!('branch' in s) || (s.branch is string && s.branch.size() <= 200));
     }
 
     function isValidOrder(data) {
@@ -448,7 +336,6 @@ service cloud.firestore {
         && data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 100000000
         && data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= data.subtotal
         && data.couponCode is string && data.couponCode.size() <= 20
-        && (data.couponCode.size() > 0 || data.discountAmount == 0)
         && isValidShippingMethod(data.shippingMethod)
         && data.shippingCost is number && data.shippingCost >= 0 && data.shippingCost <= 10000000
         && data.isQuote is bool
@@ -646,20 +533,6 @@ service cloud.firestore {
 
     /* ==================== SETTINGS ==================== */
 
-    function isValidSellerPickup(p) {
-      return p is map
-        && p.keys().hasAll(['enabled', 'address', 'mapsUrl'])
-        && p.keys().hasOnly(['enabled', 'address', 'mapsUrl'])
-        && p.enabled is bool
-        && p.address is string && p.address.size() <= 200
-        && p.mapsUrl is string && p.mapsUrl.size() <= 1000
-        && (p.mapsUrl.size() == 0 || isValidGoogleMapsUrl(p.mapsUrl))
-        && (
-          p.enabled == false
-          || (p.address.size() > 0 && p.mapsUrl.size() > 0)
-        );
-    }
-
     function isValidStoreSettings(data) {
       return data.keys().hasAll(['whatsappNumber', 'defaultThemeColor'])
         && data.keys().hasOnly([
@@ -681,8 +554,7 @@ service cloud.firestore {
           'correoEnabled',
           'andreaniEnabled',
           'shippingRates',
-          'shippingZones',
-          'sellerPickup'
+          'shippingZones'
         ])
         && data.whatsappNumber is string && data.whatsappNumber.size() <= 30 && data.whatsappNumber.matches('^[0-9+\\-\\s()]*$')
         && isValidHexColor(data.defaultThemeColor)
@@ -720,8 +592,7 @@ service cloud.firestore {
         && (!('correoEnabled' in data) || data.correoEnabled is bool)
         && (!('andreaniEnabled' in data) || data.andreaniEnabled is bool)
         && (!('shippingRates' in data) || data.shippingRates is map)
-        && (!('shippingZones' in data) || data.shippingZones is list)
-        && (!('sellerPickup' in data) || isValidSellerPickup(data.sellerPickup));
+        && (!('shippingZones' in data) || data.shippingZones is list);
     }
 
     /* ==================== MATCH RULES ==================== */
@@ -822,19 +693,6 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(categoryId);
     }
 
-    match /shippingZones/{zoneId} {
-      allow get: if isValidId(zoneId) && (isAdmin() || resource.data.active == true);
-      allow list: if isAdmin() || resource.data.active == true;
-      allow create: if isAdmin()
-        && isValidId(zoneId)
-        && isValidShippingZone(incoming());
-      allow update: if isAdmin()
-        && isValidId(zoneId)
-        && isValidShippingZone(incoming())
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'cost', 'active']);
-      allow delete: if isAdmin() && isValidId(zoneId);
-    }
-
     match /orders/{orderId} {
       allow get: if isValidId(orderId) && (isAdmin() || (isVerified() && resource.data.userId == request.auth.uid));
       allow list: if isAdmin() || (isVerified() && resource.data.userId == request.auth.uid);
@@ -848,8 +706,7 @@ service cloud.firestore {
         && !('statusMessage' in request.resource.data)
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time
-        && isValidOrder(request.resource.data)
-        && isValidNewOrderDelivery(request.resource.data);
+        && isValidOrder(request.resource.data);
       allow update: if isValidId(orderId)
         && request.resource.data.userId == resource.data.userId
         && request.resource.data.customerEmail == resource.data.customerEmail
@@ -1003,8 +860,7 @@ service cloud.firestore {
           'correoEnabled',
           'andreaniEnabled',
           'shippingRates',
-          'shippingZones',
-          'sellerPickup'
+          'shippingZones'
         ]);
       allow delete: if false;
     }

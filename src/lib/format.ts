@@ -1,5 +1,3 @@
-import { isValidGoogleMapsUrl } from './googleMaps.ts';
-
 const SLUG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const HEX_COLOR_REGEX = /^#[0-9a-fA-F]{6}$/;
 const WHATSAPP_REGEX = /^[0-9+\-\s()]*$/;
@@ -225,8 +223,6 @@ export function applyPromosToProduct<
   return product;
 }
 
-// Canonical pricing model: returns the net unit price after applying item-level discountPercent
-// (matches computeEffectiveUnitPrice in src/lib/rbac.ts; order lineTotal = unitPrice * qty).
 export function getFinalPrice(product: {
   price: number;
   discountEnabled?: boolean;
@@ -301,22 +297,14 @@ export function buildWhatsappUrl(
 }
 
 export const SHIPPING_METHOD_LABELS: Record<
-  | 'correoDomicilio'
-  | 'correoSucursal'
-  | 'andreaniDomicilio'
-  | 'andreaniSucursal'
-  | 'envioZona'
-  | 'retiroVendedor'
-  | 'coordinar',
+  'correoDomicilio' | 'correoSucursal' | 'andreaniDomicilio' | 'andreaniSucursal' | 'coordinar',
   string
 > = {
   correoDomicilio: 'Correo Argentino a domicilio',
   correoSucursal: 'Correo Argentino a sucursal',
   andreaniDomicilio: 'Andreani a domicilio',
   andreaniSucursal: 'Andreani a sucursal',
-  envioZona: 'Envío a domicilio',
-  retiroVendedor: 'Retiro en punto del vendedor',
-  coordinar: 'Envío anterior',
+  coordinar: 'Coordinar con el vendedor',
 };
 
 export function extractPostalCodeDigits(input: string): string {
@@ -348,8 +336,6 @@ export function buildOrderWhatsappMessage(params: {
       | 'correoSucursal'
       | 'andreaniDomicilio'
       | 'andreaniSucursal'
-      | 'envioZona'
-      | 'retiroVendedor'
       | 'coordinar';
     cost: number;
     isQuote?: boolean;
@@ -361,17 +347,6 @@ export function buildOrderWhatsappMessage(params: {
     city: string;
     address: string;
     branch: string;
-    firstName?: string;
-    lastName?: string;
-    street?: string;
-    streetNumber?: string;
-    floorApt?: string;
-    neighborhood?: string;
-    references?: string;
-    shippingZoneId?: string;
-    shippingZoneName?: string;
-    mapsUrl?: string;
-    pickupAddress?: string;
   } | null;
   orderId?: string;
   intent?: 'confirm' | 'inquiry';
@@ -414,101 +389,32 @@ export function buildOrderWhatsappMessage(params: {
   if (shipping) {
     const isBranch =
       shipping.method === 'correoSucursal' || shipping.method === 'andreaniSucursal';
-    const shippingCost = Number.isFinite(shipping.cost) ? Math.max(0, shipping.cost) : 0;
-    const totalWithShipping = discountedSubtotal + shippingCost;
-    const safeMapsUrl =
-      shipping.mapsUrl && isValidGoogleMapsUrl(shipping.mapsUrl)
-        ? shipping.mapsUrl.trim()
-        : '';
-
-    if (shipping.method === 'envioZona') {
-      lines.push(`Envío (${SHIPPING_METHOD_LABELS.envioZona}): ${formatARS(shippingCost)}`);
-      lines.push(`Total: ${formatARS(totalWithShipping)}`);
-      lines.push('');
-      lines.push('Datos de entrega:');
-      lines.push(`• Nombre: ${shipping.fullName.trim()}`);
-      if (shipping.dni.trim()) lines.push(`• DNI: ${shipping.dni.trim()}`);
-      if (shipping.phone.trim()) lines.push(`• Teléfono: ${shipping.phone.trim()}`);
-      const locality = (shipping.shippingZoneName || shipping.city || '').trim();
-      if (locality) lines.push(`• Localidad: ${locality}`);
-      const streetMain = [shipping.street?.trim(), shipping.streetNumber?.trim()]
-        .filter(Boolean)
-        .join(' ');
-      const floorApt = shipping.floorApt?.trim() ? `, ${shipping.floorApt.trim()}` : '';
-      const streetLine = streetMain ? `${streetMain}${floorApt}` : shipping.address.trim();
-      const addrParts = [
-        streetLine,
-        shipping.neighborhood?.trim() ? `Barrio ${shipping.neighborhood.trim()}` : '',
-        shipping.postalCode.trim() ? `CP ${shipping.postalCode.trim()}` : '',
-      ].filter(Boolean);
-      if (addrParts.length > 0) lines.push(`• Dirección: ${addrParts.join(', ')}`);
-      if (shipping.province.trim()) lines.push(`• Provincia: ${shipping.province.trim()}`);
-      if (shipping.references?.trim()) {
-        lines.push(`• Referencias: ${shipping.references.trim()}`);
-      }
-      if (safeMapsUrl) {
-        lines.push(`• Google Maps: ${safeMapsUrl}`);
-      }
-    } else if (shipping.method === 'retiroVendedor') {
-      lines.push(`Envío (${SHIPPING_METHOD_LABELS.retiroVendedor}): ${formatARS(0)}`);
-      lines.push(`Total: ${formatARS(discountedSubtotal)}`);
-      lines.push('');
-      lines.push('Datos de retiro:');
-      lines.push(`• Nombre: ${shipping.fullName.trim()}`);
-      if (shipping.dni.trim()) lines.push(`• DNI: ${shipping.dni.trim()}`);
-      if (shipping.phone.trim()) lines.push(`• Teléfono: ${shipping.phone.trim()}`);
-      const pickupAddr = (shipping.pickupAddress || shipping.address || '').trim();
-      if (pickupAddr) lines.push(`• Punto de retiro: ${pickupAddr}`);
-      if (safeMapsUrl) {
-        lines.push(`• Google Maps: ${safeMapsUrl}`);
-      }
-    } else if (shipping.method === 'coordinar') {
-      if (shipping.isQuote) {
-        lines.push(`Envío (${SHIPPING_METHOD_LABELS.coordinar}): a cotizar`);
-        lines.push(`Total: ${formatARS(discountedSubtotal)} (más envío a cotizar)`);
-      } else {
-        lines.push(`Envío (${SHIPPING_METHOD_LABELS.coordinar}): ${formatARS(shippingCost)}`);
-        lines.push(`Total: ${formatARS(totalWithShipping)}`);
-      }
-      lines.push('');
-      lines.push('Datos de entrega:');
-      lines.push(`• Nombre: ${shipping.fullName.trim()}`);
-      if (shipping.dni.trim()) lines.push(`• DNI: ${shipping.dni.trim()}`);
-      if (shipping.phone.trim()) lines.push(`• Teléfono: ${shipping.phone.trim()}`);
-      if (shipping.province.trim()) lines.push(`• Provincia: ${shipping.province.trim()}`);
-      if (shipping.postalCode.trim()) lines.push(`• Código postal: ${shipping.postalCode.trim()}`);
-      if (shipping.city.trim()) lines.push(`• Localidad: ${shipping.city.trim()}`);
-      if (shipping.branch.trim()) {
-        lines.push(`• Sucursal: ${shipping.branch.trim()}`);
-      } else if (shipping.address.trim()) {
-        lines.push(`• Dirección: ${shipping.address.trim()}`);
-      }
-      if (safeMapsUrl) {
-        lines.push(`• Google Maps: ${safeMapsUrl}`);
-      }
+    if (shipping.method === 'coordinar') {
+      lines.push(`Envío: ${SHIPPING_METHOD_LABELS.coordinar} (a convenir)`);
+      lines.push(`Total: ${formatARS(discountedSubtotal)} (más envío a convenir)`);
+    } else if (shipping.isQuote) {
+      lines.push(`Envío (${SHIPPING_METHOD_LABELS[shipping.method]}): a cotizar`);
+      lines.push(`Total: ${formatARS(discountedSubtotal)} (más envío a cotizar)`);
     } else {
-      if (shipping.isQuote) {
-        lines.push(`Envío (${SHIPPING_METHOD_LABELS[shipping.method]}): a cotizar`);
-        lines.push(`Total: ${formatARS(discountedSubtotal)} (más envío a cotizar)`);
-      } else {
-        lines.push(
-          `Envío (${SHIPPING_METHOD_LABELS[shipping.method]}): ${formatARS(shippingCost)} (estimado, se confirma por WhatsApp)`
-        );
-        lines.push(`Total: ${formatARS(totalWithShipping)}`);
-      }
-      lines.push('');
-      lines.push('Datos de entrega:');
-      lines.push(`• Nombre: ${shipping.fullName.trim()}`);
-      if (shipping.dni.trim()) lines.push(`• DNI: ${shipping.dni.trim()}`);
-      if (shipping.phone.trim()) lines.push(`• Teléfono: ${shipping.phone.trim()}`);
-      if (shipping.province.trim()) lines.push(`• Provincia: ${shipping.province.trim()}`);
-      if (shipping.postalCode.trim()) lines.push(`• Código postal: ${shipping.postalCode.trim()}`);
-      if (shipping.city.trim()) lines.push(`• Localidad: ${shipping.city.trim()}`);
-      if (isBranch) {
-        if (shipping.branch.trim()) lines.push(`• Sucursal preferida: ${shipping.branch.trim()}`);
-      } else if (shipping.address.trim()) {
-        lines.push(`• Dirección: ${shipping.address.trim()}`);
-      }
+      const shippingCost = Number.isFinite(shipping.cost) ? Math.max(0, shipping.cost) : 0;
+      const totalWithShipping = discountedSubtotal + shippingCost;
+      lines.push(
+        `Envío (${SHIPPING_METHOD_LABELS[shipping.method]}): ${formatARS(shippingCost)} (estimado, se confirma por WhatsApp)`
+      );
+      lines.push(`Total: ${formatARS(totalWithShipping)}`);
+    }
+    lines.push('');
+    lines.push('Datos de entrega:');
+    lines.push(`• Nombre: ${shipping.fullName.trim()}`);
+    if (shipping.dni.trim()) lines.push(`• DNI: ${shipping.dni.trim()}`);
+    if (shipping.phone.trim()) lines.push(`• Teléfono: ${shipping.phone.trim()}`);
+    if (shipping.province.trim()) lines.push(`• Provincia: ${shipping.province.trim()}`);
+    if (shipping.postalCode.trim()) lines.push(`• Código postal: ${shipping.postalCode.trim()}`);
+    if (shipping.city.trim()) lines.push(`• Localidad: ${shipping.city.trim()}`);
+    if (isBranch) {
+      if (shipping.branch.trim()) lines.push(`• Sucursal preferida: ${shipping.branch.trim()}`);
+    } else if (shipping.address.trim()) {
+      lines.push(`• Dirección: ${shipping.address.trim()}`);
     }
   } else {
     lines.push(`Total: ${formatARS(discountedSubtotal)}`);
